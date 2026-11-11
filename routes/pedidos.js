@@ -13,7 +13,7 @@ const { sendOrderConfirmationEmail } = require('../utils/emailService');
 const { reclamarPromociones } = require('../utils/promociones');
 const { reclamarRegalo: reclamarRegaloEncuesta, confirmarRegalo: confirmarRegaloEncuesta, devolverRegalo: devolverRegaloEncuesta, avisarRegaloAplicado } = require('../utils/encuestas');
 const { envioPorColonia } = require('./coloniasEnvio');
-const { inferEnvioPrincipal } = require('../utils/envioZonas');
+const { inferEnvioPrincipal, inferEnvioDireccion } = require('../utils/envioZonas');
 
 const BASE_URL = process.env.BASE_URL || 'https://backendfresh-production.up.railway.app';
 
@@ -431,6 +431,36 @@ router.post('/rifa-sortear', requireAdmin, async (req, res) => {
 // ==========================================
 // 📝 2. CREAR NUEVO PEDIDO (Logica Completa)
 // ==========================================
+// Si el cliente pidió con una dirección que no está en su ficha (la escribió
+// nueva en la tienda o el bot), se agrega a sus direcciones guardadas. Si no,
+// la ficha se queda con la vieja y la siguiente captura sale con esa.
+const normDir = (d) => String(d || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+async function guardarDireccionNueva(cliente, body) {
+    const direccion = String(body.direccion || '').trim();
+    if (!direccion || /^(pasa a local|recoge|local)\b/i.test(direccion)) return;
+    const conocidas = [cliente.direccion, ...(cliente.misDirecciones || []).map((d) => d.direccion)].map(normDir);
+    if (conocidas.includes(normDir(direccion))) return;
+
+    const nueva = {
+        alias: `Nueva (${body.via || 'pedido'} ${new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'short', timeZone: 'America/Mexico_City' })})`,
+        direccion,
+        gpsLink: body.gpsLink || '',
+        colonia: body.colonia || '',
+        cp: body.cp || '',
+        costoEnvio: Number(body.costoEnvio) || 0,
+        gratisJueves: body.gratisJueves === true,
+    };
+    if (!nueva.costoEnvio) {
+        let envio = null;
+        if (nueva.colonia) { try { envio = await envioPorColonia(nueva.cp, nueva.colonia); } catch (_) { /* sin tabla de colonias */ } }
+        if (!envio) envio = inferEnvioDireccion({ alias: '', direccion });
+        if (envio) { nueva.costoEnvio = envio.costoEnvio; nueva.gratisJueves = envio.gratisJueves; }
+    }
+    // Condición en la misma escritura: dos pedidos del mismo checkout no la agregan dos veces.
+    const r = await Clientes.updateOne({ _id: cliente._id, 'misDirecciones.direccion': { $ne: direccion } }, { $push: { misDirecciones: nueva } });
+    if (r.modifiedCount) console.log(`📍 Dirección nueva guardada en la ficha ${cliente._id}`);
+}
+
 router.post('/new', async (req, res) => {
     console.log("📝 Recibiendo nuevo pedido...");
 
@@ -450,6 +480,7 @@ router.post('/new', async (req, res) => {
             cliente = await Clientes.findOne({ telefono: { $regex: tel10 + '$' } });
         }
         if (!cliente) cliente = await crearClienteDesdePedido(req.body);
+        else guardarDireccionNueva(cliente, req.body).catch((e) => console.warn('⚠️ No se guardó la dirección nueva en la ficha:', e.message));
 
         // --- LÓGICA DE PROMOTORES ---
         let vendedor = 'Fresh Market';
@@ -697,9 +728,33 @@ router.post('/confirmacion', async (req, res) => {
 // ==========================================
 
 // EDITAR PEDIDO
+const CAMPOS_HISTORIAL = ['cliente', 'direccion', 'telefono', 'fecha', 'despensa', 'despensaQuantity', 'total', 'envio', 'nota', 'regalo', 'regaloPromo', 'reposicion', 'gpsLink'];
+const textoCampo = (v) => (v == null ? '' : String(v)).slice(0, 300);
+
 router.put('/:id', async (req, res) => {
     try {
-        const updatedPedido = await Pedido.findByIdAndUpdate(req.params.id, { $set: req.body }, { new: true });
+        const antes = await Pedido.findById(req.params.id).lean();
+        if (!antes) return res.status(404).json('Pedido no encontrado');
+        const cambios = [];
+        for (const campo of CAMPOS_HISTORIAL) {
+            if (!(campo in req.body)) continue;
+            if (textoCampo(antes[campo]).trim() !== textoCampo(req.body[campo]).trim()) {
+                cambios.push({ campo, antes: textoCampo(antes[campo]), despues: textoCampo(req.body[campo]) });
+            }
+        }
+        for (const campo of ['newProducts', 'deletedProducts']) {
+            if (Array.isArray(req.body[campo]) && req.body[campo].length !== (antes[campo] || []).length) {
+                cambios.push({ campo, antes: `${(antes[campo] || []).length} productos`, despues: `${req.body[campo].length} productos` });
+            }
+        }
+        const { historial, _id, createdAt, updatedAt, ...set } = req.body;   // el historial no se toca desde fuera
+        const update = { $set: set };
+        if (cambios.length) {
+            const por = (req.admin && (req.admin.nombre || req.admin.usuario)) || 'sin sesión';
+            update.$push = { historial: { $each: [{ at: new Date(), por, cambios }], $slice: -30 } };
+            console.log(`✏️ Pedido ${req.params.id} editado por ${por}: ${cambios.map((c) => c.campo).join(', ')}`);
+        }
+        const updatedPedido = await Pedido.findByIdAndUpdate(req.params.id, update, { new: true });
         res.status(200).json(updatedPedido);
     } catch (err) {
         console.error(err);

@@ -37,6 +37,13 @@ const PedidoSchema = new mongoose.Schema({
     // `via` solo distingue la tienda web; `fuente` es el canal de adquisición y
     // se usa en /api/metricas. Los pedidos anteriores a esta medición quedan en
     // 'desconocido' (el campo via no existía antes del 21 jul 2026).
+    // Cambios hechos después de crearlo (PUT /pedidos/:id): quién, cuándo y qué.
+    historial: [{
+        at: Date,
+        por: String,
+        cambios: [{ campo: String, antes: String, despues: String, _id: false }],
+        _id: false,
+    }],
     fuente: {
         type: String,
         enum: ['whatsapp', 'telegram', 'email', 'web', 'anuncio', 'desconocido'],
