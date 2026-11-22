@@ -29,6 +29,7 @@ const PUBLICAS = [
     P('GET', '/api/promociones/activas', 'tienda'),
     P('GET', `/api/colonias-envio/cp/${ID}`, 'tienda'),
     P('GET', '/api/pedidos/rifa-ranking', 'tienda'),
+    P('GET', '/api/recetas', 'tienda: recetario'),
 
     // --- Tienda: cuenta del cliente (se autentica con su PIN) ---
     P('POST', '/api/clientes/buscar', 'tienda'),
