@@ -16,9 +16,18 @@
  *     invita no (queda "excede_tope").
  */
 
-const { normalizarTelefono, clasificarDocumento, inicioSemanaMX } = require('./metricas');
-const { diaMX, diasEntre } = require('./segmentosWhatsApp');
+const { normalizarTelefono, clasificarDocumento, inicioSemanaMX, civilMX } = require('./metricas');
 const { normalize } = require('./envioZonas');
+
+const dos = (n) => String(n).padStart(2, '0');
+/** 'AAAA-MM-DD' del día civil en México de un instante. */
+const diaMX = (date) => { const c = civilMX(date); return `${c.y}-${dos(c.m)}-${dos(c.d)}`; };
+/** Días de calendario (hora de México) entre dos instantes. */
+function diasEntre(desde, hasta) {
+    const a = diaMX(desde).split('-').map(Number);
+    const b = diaMX(hasta).split('-').map(Number);
+    return Math.max(0, Math.round((Date.UTC(b[0], b[1] - 1, b[2]) - Date.UTC(a[0], a[1] - 1, a[2])) / 86400000));
+}
 
 const CONFIG_DEFAULT = Object.freeze({
     activa: false,
