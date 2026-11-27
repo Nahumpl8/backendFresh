@@ -62,6 +62,7 @@ const aiRoute = require('./routes/ai');
 const coloniasEnvioRoute = require('./routes/coloniasEnvio');
 const metricasRoute = require('./routes/metricas');
 const encuestasRoute = require('./routes/encuestas');
+const referidosRoute = require('./routes/referidos');
 const recetasRoute = require('./routes/recetas');
 
 // --- CONEXIÓN A MONGODB ---
@@ -105,6 +106,7 @@ app.use('/api/ai', aiRoute);
 app.use('/api/colonias-envio', coloniasEnvioRoute);
 app.use('/api/metricas', metricasRoute);
 app.use('/api/encuestas', encuestasRoute);
+app.use('/api/referidos', referidosRoute);
 app.use('/api/recetas', recetasRoute);
 
 

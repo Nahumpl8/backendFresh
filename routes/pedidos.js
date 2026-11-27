@@ -11,6 +11,7 @@ const notifyPassUpdate = require('../utils/pushApple');
 const { notifyGoogleWalletUpdate } = require('../utils/pushGoogle');
 const { sendOrderConfirmationEmail } = require('../utils/emailService');
 const { reclamarPromociones } = require('../utils/promociones');
+const referidos = require('../utils/referidosServicio');
 const { reclamarRegalo: reclamarRegaloEncuesta, confirmarRegalo: confirmarRegaloEncuesta, devolverRegalo: devolverRegaloEncuesta, avisarRegaloAplicado } = require('../utils/encuestas');
 const { envioPorColonia } = require('./coloniasEnvio');
 const { inferEnvioPrincipal, inferEnvioDireccion } = require('../utils/envioZonas');
@@ -546,24 +547,37 @@ router.post('/new', async (req, res) => {
         const totalBase = Number(req.body.total) || 0;
         const totalFinal = Math.max(0, totalBase - descuentoPromo);
 
+        // --- VECINO FRESH (referidos) ---
+        // Regalo del invitado (si trae el teléfono de quien lo invitó) y regalos
+        // pendientes de quien pide por haber invitado. Un error aquí nunca impide
+        // guardar el pedido: se guarda sin regalos de referidos y se avisa.
+        let planReferidos = null;
+        try {
+            planReferidos = await referidos.prepararParaPedido({ body: req.body, cliente, telefono });
+        } catch (e) {
+            console.error('⚠️ Vecino Fresh: error al preparar referidos:', e.message);
+            referidos.avisarError('Error al revisar referidos; el pedido se guardó sin regalos de Vecino Fresh', e).catch(() => {});
+        }
+
         // Crear objeto del pedido. El regalo de promo va en su propio campo `regaloPromo`
         // (NO se mezcla con `regalo`, que es el regalo por despensas / manual).
-        const newPedido = new Pedido({
+        const crearPedido = (textosReferidos) => new Pedido({
             ...req.body,
             // Quién lo capturó: del token de admin, nunca de lo que mande el cliente.
             ingresadoPor: req.admin && req.admin.sub
                 ? { usuario: req.admin.usuario, nombre: req.admin.nombre }
                 : { usuario: null, nombre: null },
             total: totalFinal,
-            regaloPromo,
+            regaloPromo: [regaloPromo, ...textosReferidos].filter(Boolean).join(', '),
             vendedor,
             comision,
             esClienteNuevo
         });
 
         let savedPedido;
+        let resultadoReferidos = null;
         try {
-            savedPedido = await newPedido.save();
+            ({ pedido: savedPedido, resultado: resultadoReferidos } = await referidos.guardarPedido(planReferidos, crearPedido));
         } catch (e) {
             if (regaloEncuesta) await devolverRegaloEncuesta(regaloEncuesta._id).catch(() => {});
             throw e;
@@ -575,6 +589,8 @@ router.post('/new', async (req, res) => {
             console.log(`🎁 Regalo de encuesta en el pedido ${savedPedido._id}: ${regaloEncuesta.regalo.texto}`);
         }
 
+        if (resultadoReferidos) referidos.avisarDespues(planReferidos, savedPedido, resultadoReferidos).catch(() => {});
+
         let responsePayload = {
             pedido: savedPedido,
             walletLinks: null,
@@ -582,6 +598,7 @@ router.post('/new', async (req, res) => {
                 nombre: p.nombre, tipo: p.tipo, regalo: p.regalo, descuento: p.descuento,
             })),
         };
+        if (resultadoReferidos) responsePayload.referidos = resultadoReferidos;
 
         // --- ACTUALIZACIÓN DE CLIENTE (Puntos y Sellos) ---
         if (cliente) {
@@ -806,6 +823,10 @@ router.delete('/:id', async (req, res) => {
                 }
             }
         }
+
+        // Vecino Fresh: si era el primer pedido de un invitado se cancela la
+        // invitación; si llevaba regalos por invitar, vuelven a pendientes.
+        await referidos.alBorrarPedido(pedido._id).catch((e) => console.error('⚠️ Vecino Fresh al borrar pedido:', e.message));
 
         await Pedido.findByIdAndDelete(req.params.id);
         res.status(200).json('Pedido eliminado.');
