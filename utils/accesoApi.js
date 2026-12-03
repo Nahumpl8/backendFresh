@@ -23,6 +23,8 @@ const PUBLICAS = [
     P('GET', '/api/products', 'tienda'),
     P('GET', `/api/products/find/${ID}`, 'catálogo'),
     P('GET', '/api/products/mas-vendidos', 'tienda: orden del catálogo'),
+    P('GET', '/api/products/promo-volumen', 'tienda: precio por volumen'),
+    P('POST', '/api/products/revisar-stock', 'tienda: ¿alcanzan las piezas?'),
     P('GET', '/api/despensas', 'tienda'),
     P('GET', `/api/despensas/find/${ID}`, 'catálogo'),
     P('GET', '/api/app-config', 'tienda'),

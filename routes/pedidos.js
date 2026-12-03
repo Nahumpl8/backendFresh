@@ -12,6 +12,7 @@ const { notifyGoogleWalletUpdate } = require('../utils/pushGoogle');
 const { sendOrderConfirmationEmail } = require('../utils/emailService');
 const { reclamarPromociones } = require('../utils/promociones');
 const referidos = require('../utils/referidosServicio');
+const inventario = require('../utils/inventario');
 const { reclamarRegalo: reclamarRegaloEncuesta, confirmarRegalo: confirmarRegaloEncuesta, devolverRegalo: devolverRegaloEncuesta, avisarRegaloAplicado } = require('../utils/encuestas');
 const { envioPorColonia } = require('./coloniasEnvio');
 const { inferEnvioPrincipal, inferEnvioDireccion } = require('../utils/envioZonas');
@@ -465,6 +466,22 @@ async function guardarDireccionNueva(cliente, body) {
 router.post('/new', async (req, res) => {
     console.log("📝 Recibiendo nuevo pedido...");
 
+    // Inventario (ropa y artículos con piezas contadas): se aparta antes que
+    // nada para no reclamar promos ni regalos de un pedido que no se puede
+    // surtir. Si algo falla después, se devuelve en el catch.
+    let stockReservado = [];
+    let pedidoGuardado = false;
+    try {
+        stockReservado = await inventario.paraPedidoNuevo(req.body.newProducts);
+    } catch (e) {
+        if (e instanceof inventario.SinStockError) {
+            console.log(`📦 Pedido rechazado por inventario: ${e.message}`);
+            return res.status(409).json({ error: 'sin_stock', mensaje: e.message, productId: e.productId, variante: e.variante, quedan: e.quedan });
+        }
+        console.error('❌ Inventario al crear pedido:', e);
+        return res.status(500).json({ error: 'No se pudo revisar el inventario' });
+    }
+
     try {
         const { telefono, puntosUsados, total } = req.body;
 
@@ -568,6 +585,7 @@ router.post('/new', async (req, res) => {
                 ? { usuario: req.admin.usuario, nombre: req.admin.nombre }
                 : { usuario: null, nombre: null },
             total: totalFinal,
+            stockReservado,
             regaloPromo: [regaloPromo, ...textosReferidos].filter(Boolean).join(', '),
             vendedor,
             comision,
@@ -582,6 +600,7 @@ router.post('/new', async (req, res) => {
             if (regaloEncuesta) await devolverRegaloEncuesta(regaloEncuesta._id).catch(() => {});
             throw e;
         }
+        pedidoGuardado = true;
         console.log("✅ Pedido guardado ID:", savedPedido._id);
         if (regaloEncuesta) {
             await confirmarRegaloEncuesta(regaloEncuesta._id, savedPedido._id).catch(() => {});
@@ -705,6 +724,7 @@ router.post('/new', async (req, res) => {
 
     } catch (err) {
         console.error("❌ Error al crear pedido:", err);
+        if (!pedidoGuardado) await inventario.devolver(stockReservado).catch((e) => console.error('⚠️ No se devolvió el inventario:', e.message));
         res.status(500).json(err);
     }
 });
@@ -764,7 +784,17 @@ router.put('/:id', async (req, res) => {
                 cambios.push({ campo, antes: `${(antes[campo] || []).length} productos`, despues: `${req.body[campo].length} productos` });
             }
         }
-        const { historial, _id, createdAt, updatedAt, ...set } = req.body;   // el historial no se toca desde fuera
+        const { historial, _id, createdAt, updatedAt, stockReservado: _sr, ...set } = req.body;   // el historial y el inventario no se tocan desde fuera
+        // Si cambian los productos, el inventario sigue al pedido: aparta lo que
+        // se agregó y devuelve lo que se quitó.
+        if (Array.isArray(req.body.newProducts)) {
+            try {
+                set.stockReservado = await inventario.ajustarPedido(antes.stockReservado || [], req.body.newProducts);
+            } catch (e) {
+                if (e instanceof inventario.SinStockError) return res.status(409).json({ error: 'sin_stock', mensaje: e.message, productId: e.productId, variante: e.variante, quedan: e.quedan });
+                throw e;
+            }
+        }
         const update = { $set: set };
         if (cambios.length) {
             const por = (req.admin && (req.admin.nombre || req.admin.usuario)) || 'sin sesión';
@@ -823,6 +853,9 @@ router.delete('/:id', async (req, res) => {
                 }
             }
         }
+
+        // Las piezas apartadas regresan al inventario.
+        await inventario.devolver(pedido.stockReservado || []).catch((e) => console.error('⚠️ Inventario al borrar pedido:', e.message));
 
         // Vecino Fresh: si era el primer pedido de un invitado se cancela la
         // invitación; si llevaba regalos por invitar, vuelven a pendientes.

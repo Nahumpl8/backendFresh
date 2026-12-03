@@ -8,6 +8,14 @@ const PedidoSchema = new mongoose.Schema({
     despensaQuantity: { type: Number, required: true },
     deletedProducts: { type: Array, required: false },
     newProducts: { type: Array, required: false },
+    // Piezas apartadas del inventario por este pedido (utils/inventario.js).
+    // Se devuelven al borrarlo y se ajustan al editar sus productos.
+    stockReservado: [{
+        _id: false,
+        productId: { type: mongoose.Schema.Types.ObjectId, required: true },
+        variante: { type: String, default: '' },
+        cantidad: { type: Number, required: true },
+    }],
     total: { type: Number, required: true },
     fecha: { type: String, required: true },
     nota: { type: String, required: false },

@@ -2,6 +2,33 @@ const router = require('express').Router();
 const Product = require('../models/Product');
 const { verifyToken, verifyTokenAndAuthorization } = require('./verifyToken');
 const { extractNameFromTitle } = require('../utils/extractName');
+const inventario = require('../utils/inventario');
+const { PRECIOS, PRECIO_EXTRA } = require('../utils/promoVolumen');
+
+/**
+ * Inventario que manda el panel: `stock` vacío = sin conteo (null); tallas sin
+ * nombre se descartan y las repetidas se juntan. Solo toca lo que viene en el body.
+ */
+function limpiarInventario(body) {
+    if ('stock' in body) {
+        const n = body.stock === '' || body.stock === null ? null : Math.floor(Number(body.stock));
+        body.stock = n === null || !Number.isFinite(n) ? null : Math.max(0, n);
+    }
+    if ('variantes' in body) {
+        const porNombre = new Map();
+        for (const v of Array.isArray(body.variantes) ? body.variantes : []) {
+            const nombre = String((v && v.nombre) || '').trim();
+            if (!nombre) continue;
+            const stock = Math.max(0, Math.floor(Number(v.stock)) || 0);
+            const k = nombre.toLowerCase();
+            const prev = porNombre.get(k);
+            porNombre.set(k, { nombre: prev ? prev.nombre : nombre, stock: (prev ? prev.stock : 0) + stock });
+        }
+        body.variantes = [...porNombre.values()];
+    }
+    if ('promoVolumen' in body) body.promoVolumen = body.promoVolumen === true;
+    return body;
+}
 
 //CREATE
 
@@ -12,6 +39,7 @@ router.post('/', async (req, res) => {
     if (req.body.title) {
         req.body.nombreSinUnidades = extractNameFromTitle(req.body.title);
     }
+    limpiarInventario(req.body);
     const newProduct = new Product(req.body);
 
     try {
@@ -28,6 +56,7 @@ router.put('/:id', async (req, res) => {
     if (req.body.title) {
         req.body.nombreSinUnidades = extractNameFromTitle(req.body.title);
     }
+    limpiarInventario(req.body);
 
     try {
         const updatedProduct = await Product.findByIdAndUpdate(
@@ -53,6 +82,23 @@ router.delete('/:id', async (req, res) => {
     } catch (err) {
         console.error(err);
         res.status(500).json(err);
+    }
+});
+
+// Tabla del precio por volumen (público): la tienda y el panel calculan con esto.
+router.get('/promo-volumen', (req, res) => {
+    res.json({ precios: PRECIOS, extra: PRECIO_EXTRA });
+});
+
+// ¿Alcanzan las piezas? (público, la tienda revisa antes de mandar el pedido).
+// Body: { items: [{ id, variante, cantidad }] }. No aparta nada.
+router.post('/revisar-stock', async (req, res) => {
+    try {
+        const items = Array.isArray(req.body && req.body.items) ? req.body.items.slice(0, 100) : [];
+        res.json(await inventario.revisar(items));
+    } catch (e) {
+        console.error('❌ revisar-stock:', e.message);
+        res.status(500).json({ ok: false, faltantes: [], error: 'No se pudo revisar' });
     }
 });
 
