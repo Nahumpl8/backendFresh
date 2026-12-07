@@ -6,9 +6,9 @@ router.get('/', async (req, res) => {
     try {
         const config = await AppConfig.findOne({ key: 'main' });
         if (!config) {
-            return res.json({ fechas: [], regalos: [], despensasListasAt: null });
+            return res.json({ fechas: [], fechasApartado: [], regalos: [], despensasListasAt: null });
         }
-        res.json({ fechas: config.fechas, regalos: config.regalos, despensasListasAt: config.despensasListasAt || null });
+        res.json({ fechas: config.fechas, fechasApartado: config.fechasApartado || [], regalos: config.regalos, despensasListasAt: config.despensasListasAt || null });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -23,6 +23,21 @@ router.put('/fechas', async (req, res) => {
             { upsert: true, new: true }
         );
         res.json({ fechas: config.fechas, regalos: config.regalos });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// PUT fechas para apartar pedidos desde el panel (solo admin; la tienda no las usa)
+router.put('/fechas-apartado', async (req, res) => {
+    try {
+        const fechasApartado = [...new Set((req.body.fechasApartado || []).map((f) => String(f).trim()).filter(Boolean))];
+        const config = await AppConfig.findOneAndUpdate(
+            { key: 'main' },
+            { key: 'main', fechasApartado },
+            { upsert: true, new: true }
+        );
+        res.json({ fechasApartado: config.fechasApartado });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

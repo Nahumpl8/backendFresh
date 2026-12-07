@@ -3,6 +3,9 @@ const mongoose = require('mongoose');
 const AppConfigSchema = new mongoose.Schema({
     key: { type: String, required: true, unique: true },
     fechas: [{ type: String }],
+    // Fechas futuras para apartar pedidos desde el panel (p. ej. 23 y 24 de diciembre).
+    // La tienda no las usa: solo ve `fechas` (la semana en curso).
+    fechasApartado: [{ type: String }],
     regalos: [{
         nombre: { type: String, required: true },
         cantidad: { type: Number, required: true },
