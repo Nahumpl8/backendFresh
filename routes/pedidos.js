@@ -13,6 +13,8 @@ const { sendOrderConfirmationEmail } = require('../utils/emailService');
 const { reclamarPromociones } = require('../utils/promociones');
 const referidos = require('../utils/referidosServicio');
 const inventario = require('../utils/inventario');
+const medicionTienda = require('../utils/medicionTienda');
+const SesionTienda = require('../models/SesionTienda');
 const { reclamarRegalo: reclamarRegaloEncuesta, confirmarRegalo: confirmarRegaloEncuesta, devolverRegalo: devolverRegaloEncuesta, avisarRegaloAplicado } = require('../utils/encuestas');
 const { envioPorColonia } = require('./coloniasEnvio');
 const { inferEnvioPrincipal, inferEnvioDireccion } = require('../utils/envioZonas');
@@ -578,8 +580,12 @@ router.post('/new', async (req, res) => {
 
         // Crear objeto del pedido. El regalo de promo va en su propio campo `regaloPromo`
         // (NO se mezcla con `regalo`, que es el regalo por despensas / manual).
+        // Recetario y carritos (solo tienda web): se limpian aquí, no se guarda lo que mande el cliente tal cual.
+        const medicion = req.body.via === 'web' ? medicionTienda.datosPedido(req.body) : { recetas: [], sesionTienda: '' };
         const crearPedido = (textosReferidos) => new Pedido({
             ...req.body,
+            recetas: medicion.recetas.length ? medicion.recetas : undefined,
+            sesionTienda: medicion.sesionTienda || undefined,
             // Quién lo capturó: del token de admin, nunca de lo que mande el cliente.
             ingresadoPor: req.admin && req.admin.sub
                 ? { usuario: req.admin.usuario, nombre: req.admin.nombre }
@@ -602,6 +608,13 @@ router.post('/new', async (req, res) => {
         }
         pedidoGuardado = true;
         console.log("✅ Pedido guardado ID:", savedPedido._id);
+        if (medicion.sesionTienda) {
+            SesionTienda.updateOne(
+                { sid: medicion.sesionTienda },
+                { $set: { etapa: 'pedido', etapaNum: medicionTienda.NUM_ETAPA.pedido, pedidoId: savedPedido._id, recetas: medicion.recetas } },
+                { upsert: true },
+            ).catch((e) => console.warn('⚠️ No se cerró el carrito en la medición:', e.message));
+        }
         if (regaloEncuesta) {
             await confirmarRegaloEncuesta(regaloEncuesta._id, savedPedido._id).catch(() => {});
             avisarRegaloAplicado(regaloEncuesta, savedPedido).catch(() => {});

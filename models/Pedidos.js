@@ -62,6 +62,10 @@ const PedidoSchema = new mongoose.Schema({
         medium:   { type: String, default: null },
         campaign: { type: String, default: null }
     },
+    // Recetario (tienda web): recetas cuyos productos venían en el carrito, y el id
+    // anónimo de ese carrito para cerrar su embudo (utils/medicionTienda.js).
+    recetas: { type: [String], default: undefined },
+    sesionTienda: { type: String, default: undefined },
 },
     { timestamps: true }
 );

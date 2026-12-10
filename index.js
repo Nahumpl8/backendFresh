@@ -64,6 +64,7 @@ const metricasRoute = require('./routes/metricas');
 const encuestasRoute = require('./routes/encuestas');
 const referidosRoute = require('./routes/referidos');
 const recetasRoute = require('./routes/recetas');
+const tiendaRoute = require('./routes/tienda');
 
 // --- CONEXIÓN A MONGODB ---
 mongoose.connect(process.env.MONGO_URL)
@@ -108,6 +109,7 @@ app.use('/api/metricas', metricasRoute);
 app.use('/api/encuestas', encuestasRoute);
 app.use('/api/referidos', referidosRoute);
 app.use('/api/recetas', recetasRoute);
+app.use('/api/tienda', tiendaRoute);
 
 
 // --- SERVIDOR ---

@@ -32,6 +32,7 @@ const PUBLICAS = [
     P('GET', `/api/colonias-envio/cp/${ID}`, 'tienda'),
     P('GET', '/api/pedidos/rifa-ranking', 'tienda'),
     P('GET', '/api/recetas', 'tienda: recetario'),
+    P('POST', '/api/tienda/evento', 'tienda: medición anónima de carritos y recetario (con límite por IP)'),
     P('GET', '/api/referidos/(estado|validar|pendientes)', 'tienda y panel: Vecino Fresh (con límite por IP)'),
     P('GET', '/api/referidos/mios', 'tienda (JWT de cliente)'),
 
