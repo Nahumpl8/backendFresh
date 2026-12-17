@@ -1,5 +1,5 @@
 /**
- * Asistente del panel (etapa 1: consultas y fechas de entrega).
+ * Asistente del panel: consultas, fechas de entrega, productos y despensas.
  *
  *   POST /api/asistente/chat        { messages }  -> { messages, reply, propuestas }
  *   POST /api/asistente/confirmar   { id }        aplica una propuesta
@@ -127,7 +127,7 @@ router.post('/confirmar', async (req, res) => {
             return res.status(410).json({ error: 'La propuesta caducó. Pídesela de nuevo al asistente.', accion: A.tarjeta(accion) });
         }
         try {
-            await A.aplicar(accion);
+            accion.resultado = (await A.aplicar(accion)) || null;
             accion.estado = 'hecha';
             console.log(`✅ asistente: ${admin.usuario} aplicó ${accion.tipo} (${accion._id})`);
         } catch (e) {

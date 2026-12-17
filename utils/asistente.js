@@ -1,5 +1,6 @@
 /**
- * Asistente del panel (etapa 1): consultas y cambio de fechas de entrega.
+ * Asistente del panel: consultas y cambios de fechas, productos y despensas
+ * (estos dos últimos en utils/asistenteCatalogo.js).
  *
  * Reglas que no dependen del modelo:
  *  - Las herramientas de consulta solo regresan conteos y totales, nunca
@@ -12,6 +13,7 @@
  */
 
 const { normalizar } = require('./telegramPedidos');
+const C = require('./asistenteCatalogo');
 const { rangoDias, diaMX } = require('./medicionTienda');
 
 const TZ = 'America/Mexico_City';
@@ -183,8 +185,84 @@ const HERRAMIENTAS = [
     },
     {
         name: 'buscar_productos',
-        description: 'Busca productos del catálogo por nombre (ignora acentos). Regresa precio, categoría, si hay existencia y si se ve en la tienda.',
+        description: 'Busca productos del catálogo por nombre (ignora acentos), incluidos los ocultos. Regresa su id (para proponer cambios), precio, presentación, categoría, existencia, si se ve en la tienda, costo y proveedor.',
         input_schema: { type: 'object', properties: { texto: { type: 'string' } }, required: ['texto'] },
+    },
+    {
+        name: 'listar_categorias',
+        description: 'Categorías de productos que existen, con cuántos productos tiene cada una.',
+        input_schema: { type: 'object', properties: {} },
+    },
+    {
+        name: 'proponer_cambios_productos',
+        description: 'Propone cambiar uno o varios productos existentes en UNA tarjeta (por ejemplo una lista de precios nuevos). NO aplica nada: la persona debe tocar Confirmar. Usa los id de buscar_productos. Manda solo los campos que cambian. Al cambiar el precio, el nombre se actualiza solo (los nombres terminan con el precio).',
+        input_schema: {
+            type: 'object',
+            properties: {
+                cambios: {
+                    type: 'array',
+                    items: {
+                        type: 'object',
+                        properties: {
+                            productoId: { type: 'string' },
+                            precio: { type: 'number' },
+                            titulo: { type: 'string', description: 'Nombre nuevo con presentación, sin precio. Ej. "500g de Jícama".' },
+                            existencia: { type: 'boolean', description: 'false = agotado.' },
+                            enTienda: { type: 'boolean', description: 'false = oculto en la tienda (sigue en el panel).' },
+                            categoria: { type: 'string', description: 'Exactamente como en listar_categorias.' },
+                            costo: { type: 'number' },
+                            foto: { type: 'string', description: 'URL de una foto que la persona subió en el chat.' },
+                        },
+                        required: ['productoId'],
+                    },
+                },
+            },
+            required: ['cambios'],
+        },
+    },
+    {
+        name: 'proponer_producto_nuevo',
+        description: 'Propone crear un producto. NO lo crea: la persona debe tocar Confirmar. Busca antes si ya existe (aunque esté oculto: en ese caso conviene reactivarlo con proponer_cambios_productos). Con basadoEn copia categoría, presentación, descripción, proveedor y foto de otro producto (útil para otra presentación del mismo producto).',
+        input_schema: {
+            type: 'object',
+            properties: {
+                titulo: { type: 'string', description: 'Presentación y nombre, sin precio. Ej. "500g de Uva roja", "1 pza de Piña miel".' },
+                precio: { type: 'number' },
+                categoria: { type: 'string', description: 'Exactamente como en listar_categorias.' },
+                cantidad: { type: 'number', description: 'Cantidad de la presentación. 500 g = 0.5 con unidad kg; 1 pieza = 1 con unidad pza. La tienda la usa para calcular el precio si piden más.' },
+                unidad: { type: 'string', enum: C.UNIDADES },
+                descripcion: { type: 'string' },
+                costo: { type: 'number' },
+                proveedor: { type: 'string' },
+                foto: { type: 'string', description: 'URL de una foto que la persona subió en el chat.' },
+                enTienda: { type: 'boolean', description: 'false = solo en el panel. Por defecto se ve en la tienda.' },
+                basadoEn: { type: 'string', description: 'id de un producto parecido para copiar sus datos.' },
+            },
+            required: ['titulo', 'precio'],
+        },
+    },
+    {
+        name: 'proponer_cambio_despensa',
+        description: 'Propone cambiar una despensa: agregar o quitar productos, cambiar cantidades (agregar un producto que ya trae cambia su cantidad), precio, si se ve en la tienda o si permite cambios. NO aplica nada: la persona debe tocar Confirmar. Usa los id de ver_despensas y buscar_productos.',
+        input_schema: {
+            type: 'object',
+            properties: {
+                despensaId: { type: 'string' },
+                agregar: {
+                    type: 'array',
+                    items: {
+                        type: 'object',
+                        properties: { productoId: { type: 'string' }, cantidad: { type: 'number' }, unidad: { type: 'string', description: 'Como las demás de la despensa: kg, g, pza…' } },
+                        required: ['productoId', 'cantidad', 'unidad'],
+                    },
+                },
+                quitar: { type: 'array', items: { type: 'string' }, description: 'id de productos que salen.' },
+                precio: { type: 'number' },
+                enTienda: { type: 'boolean' },
+                permiteCambios: { type: 'boolean' },
+            },
+            required: ['despensaId'],
+        },
     },
     {
         name: 'clientes_que_pidieron',
@@ -204,7 +282,7 @@ const HERRAMIENTAS = [
     },
     {
         name: 'ver_despensas',
-        description: 'Despensas actuales con su precio, si se ven en la tienda y sus productos.',
+        description: 'Despensas actuales con su id, precio, si se ven en la tienda, si permiten cambios y sus productos (con id).',
         input_schema: { type: 'object', properties: {} },
     },
     {
@@ -232,15 +310,34 @@ async function ejecutar(nombre, input = {}, ctx = {}) {
     if (nombre === 'proponer_cambio_fechas') {
         const AsistenteAccion = require('../models/AsistenteAccion');
         const cfg = await AppConfig.findOne({ key: 'main' }).select('fechas fechasApartado').lean();
-        const p = prepararFechas(input, { fechas: (cfg && cfg.fechas) || [], fechasApartado: (cfg && cfg.fechasApartado) || [] });
-        if (p.error) return { ok: false, error: p.error };
-        const accion = await AsistenteAccion.create({
-            admin: { usuario: ctx.admin.usuario, nombre: ctx.admin.nombre || '' },
-            tipo: 'fechas', resumen: p.resumen, datos: p.datos, antes: p.antes,
-            expira: new Date(Date.now() + PROPUESTA_MIN * 60e3),
-        });
-        ctx.propuestas && ctx.propuestas.push(tarjeta(accion));
-        return { ok: true, propuestaId: String(accion._id), resumen: p.resumen, importante: 'Aún NO está aplicado. Dile al usuario que revise la tarjeta y toque Confirmar.' };
+        return proponer(ctx, 'fechas', prepararFechas(input, { fechas: (cfg && cfg.fechas) || [], fechasApartado: (cfg && cfg.fechasApartado) || [] }));
+    }
+
+    if (nombre === 'listar_categorias') {
+        const filas = await Product.aggregate([{ $unwind: '$categories' }, { $group: { _id: '$categories', productos: { $sum: 1 } } }, { $sort: { productos: -1 } }]);
+        return filas.filter((f) => f._id).map((f) => ({ categoria: f._id, productos: f.productos }));
+    }
+
+    if (nombre === 'proponer_cambios_productos') {
+        const cambios = Array.isArray(input.cambios) ? input.cambios : [];
+        const ids = cambios.map((c) => String(c.productoId || '')).filter((id) => /^[a-f0-9]{24}$/.test(id));
+        const actuales = new Map((await Product.find({ _id: { $in: ids } }).lean()).map((p) => [String(p._id), p]));
+        return proponer(ctx, 'productos', C.prepararCambiosProductos(cambios, actuales, await categorias()));
+    }
+
+    if (nombre === 'proponer_producto_nuevo') {
+        const base = /^[a-f0-9]{24}$/.test(String(input.basadoEn || '')) ? await Product.findById(input.basadoEn).lean() : null;
+        if (input.basadoEn && !base) return { ok: false, error: 'No encontré el producto base.' };
+        const titulos = new Set((await Product.find().select('title').lean()).map((p) => normalizar(p.title)));
+        return proponer(ctx, 'producto_nuevo', C.prepararProductoNuevo(input, { titulos, categorias: await categorias(), base }));
+    }
+
+    if (nombre === 'proponer_cambio_despensa') {
+        const id = String(input.despensaId || '');
+        const despensa = /^[a-f0-9]{24}$/.test(id) ? await Despensas.findById(id).populate('products.productId', 'title nombreSinUnidades').lean() : null;
+        const ids = (input.agregar || []).map((a) => String(a.productoId || '')).filter((x) => /^[a-f0-9]{24}$/.test(x));
+        const productos = new Map((await Product.find({ _id: { $in: ids } }).select('title nombreSinUnidades inStock').lean()).map((p) => [String(p._id), p]));
+        return proponer(ctx, 'despensa', C.prepararCambioDespensa(input, despensa, productos));
     }
 
     if (nombre === 'buscar_productos') {
@@ -248,13 +345,14 @@ async function ejecutar(nombre, input = {}, ctx = {}) {
         if (!texto) return { error: 'Falta el texto a buscar.' };
         const re = regexTexto(texto);
         const lista = await Product.find({ $or: [{ title: re }, { nombreSinUnidades: re }] })
-            .select('title price categories inStock showInWeb stock').limit(30).lean();
+            .select('title price minUnit unit categories inStock showInWeb stock cost proveedor img').limit(30).lean();
         return {
             encontrados: lista.length,
             productos: lista.map((p) => ({
-                producto: p.title, precio: p.price, categorias: p.categories || [],
-                existencia: p.inStock !== false, enTienda: p.showInWeb !== false,
-                ...(p.stock != null ? { piezas: p.stock } : {}),
+                id: String(p._id), producto: p.title, precio: p.price, presentacion: `${p.minUnit} ${p.unit}`,
+                categorias: p.categories || [], existencia: p.inStock !== false, enTienda: p.showInWeb !== false,
+                ...(p.cost != null ? { costo: p.cost } : {}), ...(p.proveedor ? { proveedor: p.proveedor } : {}),
+                foto: Boolean(p.img), ...(p.stock != null ? { piezas: p.stock } : {}),
             })),
         };
     }
@@ -274,8 +372,12 @@ async function ejecutar(nombre, input = {}, ctx = {}) {
     if (nombre === 'ver_despensas') {
         const lista = await Despensas.find().populate('products.productId', 'title nombreSinUnidades price').lean();
         return lista.map((d) => ({
-            despensa: d.name, precio: d.price, enTienda: d.showInWeb !== false,
-            productos: (d.products || []).map((p) => `${p.cantidad} ${p.unidad} ${p.productId ? (p.productId.nombreSinUnidades || p.productId.title) : '(producto borrado)'}`),
+            id: String(d._id), despensa: d.name, precio: d.price, enTienda: d.showInWeb !== false, permiteCambios: d.allowChanges !== false,
+            productos: (d.products || []).map((p) => ({
+                id: p.productId ? String(p.productId._id) : null,
+                producto: `${p.cantidad} ${p.unidad} ${p.productId ? (p.productId.nombreSinUnidades || p.productId.title) : '(producto borrado)'}`,
+                ...(p.productId ? { precioSuelto: p.productId.price } : {}),
+            })),
         }));
     }
 
@@ -290,7 +392,22 @@ async function ejecutar(nombre, input = {}, ctx = {}) {
 }
 
 /** Lo que el panel necesita para pintar una propuesta. */
-const tarjeta = (a) => ({ id: String(a._id), tipo: a.tipo, resumen: a.resumen, estado: a.estado, expira: a.expira });
+const tarjeta = (a) => ({ id: String(a._id), tipo: a.tipo, resumen: a.resumen, estado: a.estado, expira: a.expira, fotos: a.fotos || [] });
+
+const categorias = async () => (await require('../models/Product').distinct('categories')).filter((c) => typeof c === 'string' && c.trim());
+
+/** Guarda la propuesta (sin aplicarla) y la deja lista para la tarjeta. */
+async function proponer(ctx, tipo, p) {
+    if (p.error) return { ok: false, error: p.error };
+    const AsistenteAccion = require('../models/AsistenteAccion');
+    const accion = await AsistenteAccion.create({
+        admin: { usuario: ctx.admin.usuario, nombre: ctx.admin.nombre || '' },
+        tipo, resumen: p.resumen, datos: p.datos, antes: p.antes, fotos: p.fotos || [],
+        expira: new Date(Date.now() + PROPUESTA_MIN * 60e3),
+    });
+    ctx.propuestas && ctx.propuestas.push(tarjeta(accion));
+    return { ok: true, propuestaId: String(accion._id), resumen: p.resumen, importante: 'Aún NO está aplicado. Dile al usuario que revise la tarjeta y toque Confirmar.' };
+}
 
 /**
  * Aplica una propuesta confirmada. Si las fechas cambiaron desde que se
@@ -307,8 +424,11 @@ async function aplicar(accion) {
             }
         }
         await AppConfig.findOneAndUpdate({ key: 'main' }, { $set: accion.datos }, { upsert: true });
-        return;
+        return null;
     }
+    if (accion.tipo === 'productos') return C.aplicarProductos(accion);
+    if (accion.tipo === 'producto_nuevo') return C.aplicarProductoNuevo(accion);
+    if (accion.tipo === 'despensa') return C.aplicarDespensa(accion, accion.admin.usuario);
     throw new Error(`No sé aplicar "${accion.tipo}".`);
 }
 
@@ -320,8 +440,15 @@ Hablas con ${admin.nombre || admin.usuario}, del equipo. Hoy es ${fechaEntrega(h
 
 QUÉ PUEDES HACER
 - Consultar: fechas de entrega, productos y precios, despensas, ventas, cuántos clientes pidieron algo, y el análisis de despensas.
-- Cambiar las fechas de entrega, solo proponiéndolo con proponer_cambio_fechas. El cambio no se aplica hasta que la persona toque "Confirmar" en la tarjeta. Nunca digas que ya quedó.
-- Todavía no puedes crear o editar productos, subir fotos, armar despensas ni capturar pedidos. Si te lo piden, dilo con claridad: viene en una siguiente etapa. Para capturar pedidos existe "Asistente de pedidos" en el menú.
+- Proponer cambios: fechas de entrega; precios, nombres, existencia, visibilidad, categoría, costo y foto de productos (varios en una sola tarjeta); productos nuevos; y el contenido, precio y visibilidad de las despensas.
+- Ningún cambio se aplica hasta que la persona toque "Confirmar" en la tarjeta. Nunca digas que ya quedó.
+- Todavía no puedes capturar pedidos ni borrar productos. Para capturar pedidos existe "Pedido IA" en el menú. Para borrar, que usen la página de Productos.
+
+PRODUCTOS Y DESPENSAS
+- Siempre busca el producto antes de cambiarlo o crearlo. Si hay varias presentaciones (500 g, 1 kg), cambia solo las que pidieron; si conviene ajustar las otras al mismo precio por kilo, pregúntalo.
+- Si un producto "nuevo" ya existe oculto o agotado, propón reactivarlo en vez de crear otro.
+- Cuando la persona sube una foto, el mensaje trae su URL entre corchetes: [foto: https://…]. Úsala tal cual en el campo foto.
+- Al cambiar el precio de un producto que viene en despensas, recuerda que si un cliente lo quita de su despensa se le descuenta ese precio.
 
 REGLAS
 - Usa las herramientas; no inventes cifras ni fechas. Si una herramienta da error, explícalo en palabras simples.

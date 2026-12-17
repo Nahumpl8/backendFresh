@@ -11,11 +11,13 @@ const AsistenteAccionSchema = new mongoose.Schema({
         usuario: { type: String, required: true },
         nombre: { type: String, default: '' },
     },
-    tipo: { type: String, required: true },                 // 'fechas'
+    tipo: { type: String, required: true },                 // 'fechas' | 'productos' | 'producto_nuevo' | 'despensa'
     estado: { type: String, enum: ['propuesta', 'hecha', 'cancelada', 'error'], default: 'propuesta' },
     resumen: { type: String, required: true },               // lo que ve la persona en la tarjeta
     datos: { type: mongoose.Schema.Types.Mixed, required: true },   // lo que se aplicará
     antes: { type: mongoose.Schema.Types.Mixed, default: null },    // cómo estaba al proponerlo
+    fotos: [{ type: String }],                                    // para mostrarlas en la tarjeta
+    resultado: { type: mongoose.Schema.Types.Mixed, default: null }, // p. ej. el id del producto creado
     error: { type: String, default: null },
     expira: { type: Date, required: true },
     resueltaAt: { type: Date, default: null },
