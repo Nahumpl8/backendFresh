@@ -83,7 +83,17 @@ async function manejarRespuesta(msg) {
     const quien = (msg.from && (msg.from.first_name || msg.from.username)) || 'Equipo';
     let r;
     let texto = '';
-    if (msg.photo && msg.photo.length) {
+    const esWhatsApp = h.clienteChatId.startsWith('wa:');
+    if (esWhatsApp) {
+        // Cliente de WhatsApp (utils/whatsappAgente.js): se le manda por ManyChat, solo texto.
+        if (!msg.text) {
+            await tg.enviarMensaje({ chatId: msg.chat.id, texto: 'A WhatsApp solo puedo reenviar texto. Las fotos mándalas desde el celular.', replyTo: msg.message_id });
+            return true;
+        }
+        texto = msg.text.trim();
+        const envio = await require('./manychat').enviar(h.clienteChatId.slice(3), [{ texto }]);
+        r = envio.ok ? { ok: true } : { ok: false, desc: 'ManyChat no lo aceptó (¿pasaron más de 24 h desde su último mensaje?)' };
+    } else if (msg.photo && msg.photo.length) {
         texto = String(msg.caption || '').trim();
         r = await tg.enviarFoto({
             chatId: h.clienteChatId,

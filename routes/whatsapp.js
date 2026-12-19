@@ -1,0 +1,89 @@
+/**
+ * Agente de WhatsApp (utils/whatsappAgente.js).
+ *
+ * `webhook`: lo llama ManyChat (External Request en la respuesta por defecto).
+ *   POST /api/whatsapp/manychat
+ *     cabecera  X-Fresh-Clave: <WHATSAPP_AGENTE_CLAVE>
+ *     cuerpo    { subscriber_id, telefono, texto }
+ *   Contesta de inmediato y el agente responde después por la API de ManyChat
+ *   (ManyChat solo espera ~10 s y una respuesta con herramientas tarda más).
+ *   Se monta antes de utils/accesoApi.js con su propio límite de cuerpo (ver
+ *   index.js), como el webhook de Telegram.
+ *
+ * `panel`: con admin, para ver los chats y pausar o reanudar el agente.
+ *   GET  /api/whatsapp-agente/chats
+ *   POST /api/whatsapp-agente/pausar    { subscriberId, horas? }
+ *   POST /api/whatsapp-agente/reanudar  { subscriberId }
+ */
+const express = require('express');
+const crypto = require('crypto');
+const W = require('../utils/whatsappAgente');
+const WhatsAppChat = require('../models/WhatsAppChat');
+
+/** Comparación en tiempo constante (mismo criterio que routes/telegram.js). */
+function igualSeguro(a, b) {
+    const ha = crypto.createHash('sha256').update(String(a ?? '')).digest();
+    const hb = crypto.createHash('sha256').update(String(b ?? '')).digest();
+    return crypto.timingSafeEqual(ha, hb);
+}
+
+const webhook = express.Router();
+
+webhook.post('/manychat', (req, res) => {
+    const clave = process.env.WHATSAPP_AGENTE_CLAVE || '';
+    if (!clave) return res.status(503).json({ error: 'Agente sin configurar.' });
+    if (!igualSeguro(req.get('x-fresh-clave'), clave)) return res.status(401).json({ error: 'No autorizado.' });
+
+    const b = req.body || {};
+    const datos = { subscriberId: b.subscriber_id, telefono: b.telefono, texto: b.texto };
+    const atiende = W.atiende(datos.telefono);
+    // ManyChat no hace nada con la respuesta: el mensaje llega aparte, por su API.
+    res.json({ ok: true, atiende });
+    if (atiende) W.atender(datos).catch(() => {});
+});
+
+const panel = express.Router();
+
+const quien = (req) => (req.admin && (req.admin.usuario || req.admin.nombre)) || 'panel';
+
+panel.get('/chats', async (req, res) => {
+    try {
+        const chats = await WhatsAppChat.find().sort({ ultimoMensajeAt: -1 }).limit(100)
+            .populate('clienteId', 'nombre').lean();
+        const ahora = new Date();
+        res.json({
+            activo: String(process.env.WHATSAPP_AGENTE_ACTIVO).toLowerCase() === 'true',
+            soloPrueba: Boolean(String(process.env.WHATSAPP_AGENTE_SOLO || '').trim()),
+            chats: chats.map((c) => ({
+                subscriberId: c.subscriberId,
+                telefono: c.telefono,
+                cliente: c.clienteId ? String(c.clienteId.nombre || '').split('-')[0].trim() : '',
+                ultimoMensajeAt: c.ultimoMensajeAt,
+                ultimoTexto: c.ultimoTexto,
+                pausado: W.pausado(c, ahora),
+                pausadoHasta: c.pausadoHasta,
+                motivoPausa: c.motivoPausa,
+                pausadoPor: c.pausadoPor,
+                pedidos: c.pedidos || 0,
+            })),
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+panel.post('/pausar', async (req, res) => {
+    const id = String((req.body && req.body.subscriberId) || '');
+    const horas = Math.min(Math.max(Number(req.body && req.body.horas) || W.PAUSA_H, 1), 24 * 14);
+    const chat = await W.pausar(id, { horas, motivo: 'Pausado desde el panel', por: quien(req) });
+    if (!chat) return res.status(404).json({ error: 'No encontré ese chat.' });
+    res.json({ ok: true, pausadoHasta: chat.pausadoHasta });
+});
+
+panel.post('/reanudar', async (req, res) => {
+    const chat = await W.reanudar(String((req.body && req.body.subscriberId) || ''));
+    if (!chat) return res.status(404).json({ error: 'No encontré ese chat.' });
+    res.json({ ok: true });
+});
+
+module.exports = { webhook, panel };

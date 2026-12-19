@@ -139,6 +139,15 @@ const textoEnvio = (d, nombreFicha = '') => {
 };
 
 function contextoCliente(cliente, fechas, ahora = new Date()) {
+    const hoy = ahora.toLocaleString('es-MX', {
+        timeZone: 'America/Mexico_City', weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+    });
+    const cuando = [
+        `Ahora: ${hoy} (hora de Pachuca)`,
+        `Fechas de entrega disponibles: ${fechas.length ? fechas.join(' / ') : 'NINGUNA por ahora'}`,
+    ];
+    if (!cliente) return ['CLIENTE', 'Sin ficha: es un número que no tenemos registrado.', '', ...cuando].join('\n');
+
     const d = [];
     d.push(`0 = principal: ${cliente.direccion}` +
         ` (envío ${textoEnvio(cliente, cliente.nombre)})`);
@@ -146,17 +155,45 @@ function contextoCliente(cliente, fechas, ahora = new Date()) {
         `${i + 1} = ${x.alias || 'Otra'}: ${x.direccion}` +
         ` (envío ${textoEnvio(x)})`));
 
-    const hoy = ahora.toLocaleString('es-MX', {
-        timeZone: 'America/Mexico_City', weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
-    });
     return [
         'CLIENTE',
         `Nombre: ${String(cliente.nombre).split('-')[0].trim()}`,
         `Direcciones (usa el número en cotizar_pedido):\n${d.join('\n')}`,
         '',
-        `Ahora: ${hoy} (hora de Pachuca)`,
-        `Fechas de entrega disponibles: ${fechas.length ? fechas.join(' / ') : 'NINGUNA por ahora'}`,
+        ...cuando,
     ].join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// Canales
+// ---------------------------------------------------------------------------
+
+/**
+ * El mismo agente atiende Telegram y WhatsApp (utils/whatsappAgente.js). Lo que
+ * cambia por canal: el texto de las reglas, qué herramientas tiene y si puede
+ * usar las imágenes de la semana (en Telegram son file_id, no sirven fuera).
+ */
+const REGLAS_WHATSAPP = REGLAS.replace('por Telegram', 'por WhatsApp') + `
+
+WHATSAPP
+- Al empezar una conversación preséntate en una frase como el asistente virtual de Fresh Market y di que si prefiere hablar con una persona, te lo diga.
+- Si pide hablar con una persona, llama preguntar_al_equipo con lo que necesita y dile que en un momento le escribe alguien del equipo.
+- Si el número no tiene ficha (lo verás abajo), puedes contestar dudas del catálogo, precios y envío, pero no puedes cotizar ni confirmar pedidos. Si quiere pedir:
+  • Ofrécele hacerlo en la tienda en línea: https://freshmarket.mx/?utm_source=whatsapp&utm_medium=agente
+  • O pídele en un solo mensaje su nombre, colonia, calle y número, y qué quiere pedir con su fecha de entrega. Cuando lo tengas, llama preguntar_al_equipo con TODO eso para que lo den de alta y registren su pedido, y dile que el equipo se lo confirma por aquí.
+- Después de usar preguntar_al_equipo ya no vas a contestar en este chat (lo sigue una persona): despídete diciendo que en un momento le escriben, sin hacer más preguntas.
+- Los códigos D# y P# son solo para las herramientas: nunca los escribas en tus mensajes al cliente.
+- Si te manda una foto, audio o algo que no sea texto, dile con amabilidad que por ahora solo lees texto y pídele que te lo escriba.`;
+
+const CANALES = {
+    telegram: { nombre: 'telegram', reglas: REGLAS, fotosSemana: true, sinLista: false },
+    whatsapp: { nombre: 'whatsapp', reglas: REGLAS_WHATSAPP, fotosSemana: false, sinLista: true },
+};
+
+/** Herramientas según canal y según si hay ficha (sin ficha no se cotiza). */
+function herramientasPara(canal, cliente) {
+    return HERRAMIENTAS.filter((h) => !(canal.sinLista && h.name === 'enviar_lista_precios'))
+        .filter((h) => cliente || !['cotizar_pedido', 'confirmar_pedido'].includes(h.name));
 }
 
 // ---------------------------------------------------------------------------
@@ -318,6 +355,11 @@ async function herramientaCotizar(conv, cliente, input) {
     const r = T.cotizar(input, {
         snap: conv.snapshot, preciosActuales: precios, cliente, fechasValidas, regalos: (cfg && cfg.regalos) || [],
     });
+    if (conv.canal === 'whatsapp') {
+        r.documentos = r.documentos.map((d) => ({
+            ...d, via: 'whatsapp-agente', fuente: 'whatsapp', utm: { source: 'whatsapp', medium: 'agente', campaign: 'chat' },
+        }));
+    }
 
     // `input` se guarda para poder recotizar desde el recordatorio sin la IA.
     conv.cotizacion = {
@@ -382,7 +424,7 @@ async function crearPedidosDeCotizacion(conv) {
     conv.cotizacion = null;
     conv.cotizadaAt = null;
     conv.markModified('cotizacion');
-    console.log(`🛒 Pedido por Telegram creado: chat ${conv.chatId}, ${ids.length} documento(s), ${T.dinero(total)}`);
+    console.log(`🛒 Pedido por ${conv.canal === 'whatsapp' ? 'WhatsApp' : 'Telegram'} creado: chat ${conv.chatId}, ${ids.length} documento(s), ${T.dinero(total)}`);
     return {
         ok: true, mensaje: 'Pedido registrado.',
         total: totalReal || total,
@@ -406,6 +448,7 @@ async function reclamarRecordatorio(ahora = new Date()) {
     const hace = (min) => new Date(ahora.getTime() - min * 60000);
     return Conversacion.findOneAndUpdate({
         estado: 'activa',
+        canal: { $ne: 'whatsapp' },          // el recordatorio con botones es de Telegram
         cotizacion: { $ne: null },
         'cotizacion.regaloPendiente': { $ne: true },
         solicitudTardia: null,
@@ -449,7 +492,7 @@ async function confirmarDesdeRecordatorio(convId, chatId) {
 // Conversaciones
 // ---------------------------------------------------------------------------
 
-async function conversacionActiva(chatId, cliente) {
+async function conversacionActiva(chatId, cliente, canal = CANALES.telegram) {
     let conv = await Conversacion.findOne({ chatId: String(chatId), estado: 'activa' }).sort({ updatedAt: -1 });
 
     if (conv) {
@@ -467,9 +510,10 @@ async function conversacionActiva(chatId, cliente) {
     const fechas = T.fechasDisponibles((cfg && cfg.fechas) || []);
     return Conversacion.create({
         chatId: String(chatId),
-        clienteId: cliente._id,
+        clienteId: cliente ? cliente._id : null,
+        canal: canal.nombre,
         snapshot,
-        sistema: [REGLAS, T.textoCatalogo(snapshot), contextoCliente(cliente, fechas)],
+        sistema: [canal.reglas, T.textoCatalogo(snapshot), contextoCliente(cliente, fechas)],
     });
 }
 
@@ -495,18 +539,22 @@ function enSerie(chatId, fn) {
 /**
  * Procesa un mensaje del cliente y devuelve el texto a responder.
  * @param contenido  bloques de contenido del usuario (texto y/o imágenes)
+ * @param canal      'telegram' (por defecto) o 'whatsapp'. En WhatsApp puede
+ *                   escribir alguien sin ficha (clienteId vacío): contesta dudas
+ *                   pero no cotiza.
  */
-function responderCliente({ chatId, clienteId, contenido, enviarFotos, enviarLista, preguntarEquipo }) {
+function responderCliente({ chatId, clienteId, contenido, enviarFotos, enviarLista, preguntarEquipo, canal: nombreCanal = 'telegram' }) {
+    const canal = CANALES[nombreCanal] || CANALES.telegram;
     return enSerie(String(chatId), async () => {
         if (!iaPermitida()) {
-            bloqueado('agente de Telegram', 'IA bloqueada en staging; pon IA_PERMITIDA_EN_STAGING=true para probar');
+            bloqueado(`agente de ${canal.nombre}`, 'IA bloqueada en staging; pon IA_PERMITIDA_EN_STAGING=true para probar');
             return 'El asistente por chat está desactivado en este entorno de pruebas.';
         }
 
-        const cliente = await Clientes.findById(clienteId).lean();
-        if (!cliente) return 'No encontré tu cuenta. Vuelve a conectarte con /start.';
+        const cliente = clienteId ? await Clientes.findById(clienteId).lean() : null;
+        if (!cliente && canal.nombre === 'telegram') return 'No encontré tu cuenta. Vuelve a conectarte con /start.';
 
-        const conv = await conversacionActiva(chatId, cliente);
+        const conv = await conversacionActiva(chatId, cliente, canal);
         conv.mensajes.push({ role: 'user', content: contenido });
 
         const system = [
@@ -522,7 +570,7 @@ function responderCliente({ chatId, clienteId, contenido, enviarFotos, enviarLis
                 model: MODELO,
                 max_tokens: 4000,
                 system,
-                tools: HERRAMIENTAS,
+                tools: herramientasPara(canal, cliente),
                 messages: conv.mensajes,
                 output_config: { effort: ESFUERZO },
                 cache_control: { type: 'ephemeral' },    // caché automática del historial
@@ -568,11 +616,11 @@ function responderCliente({ chatId, clienteId, contenido, enviarFotos, enviarLis
                         const pedido = { ...(b.input || {}) };
                         const extra = [];
                         // Si el equipo subió la imagen de Canva de la semana, va esa en lugar de foto por foto.
-                        if (pedido.promociones) {
+                        if (pedido.promociones && canal.fotosSemana) {
                             const img = await listaSemana.imagenSemana('promos');
                             if (img) { extra.push({ foto: img.fileId, pie: img.titulo }); pedido.promociones = false; }
                         }
-                        if (pedido.regalos) {
+                        if (pedido.regalos && canal.fotosSemana) {
                             const img = await listaSemana.imagenSemana('regalos');
                             if (img) extra.push({ foto: img.fileId, pie: img.titulo });
                         }
@@ -592,8 +640,8 @@ function responderCliente({ chatId, clienteId, contenido, enviarFotos, enviarLis
                             : { ok: false, nota: 'No pude avisar al equipo. Pide al cliente que lo intente más tarde.' };
                     } else if (b.name === 'consultar_envio') {
                         salida = await herramientaConsultarEnvio(b.input || {});
-                    } else if (b.name === 'cotizar_pedido') salida = await herramientaCotizar(conv, cliente, b.input || {});
-                    else if (b.name === 'confirmar_pedido') salida = await herramientaConfirmar(conv);
+                    } else if (b.name === 'cotizar_pedido' && cliente) salida = await herramientaCotizar(conv, cliente, b.input || {});
+                    else if (b.name === 'confirmar_pedido' && cliente) salida = await herramientaConfirmar(conv);
                     else { salida = { error: `Herramienta desconocida: ${b.name}` }; esError = true; }
                 } catch (e) {
                     salida = { error: e.message };
@@ -625,4 +673,4 @@ function costoUSD(tokens) {
     return (tokens.entrada * 0.10 + tokens.cacheEscritura * 0.125 + tokens.cacheLectura * 0.01 + tokens.salida * 0.50) / 1e6;
 }
 
-module.exports = { responderCliente, cerrarConversacion, reclamarRecordatorio, confirmarDesdeRecordatorio, iaPermitida, costoUSD, crearPedidosDeCotizacion, MODELO, REGLAS, HERRAMIENTAS };
+module.exports = { responderCliente, cerrarConversacion, reclamarRecordatorio, confirmarDesdeRecordatorio, iaPermitida, costoUSD, crearPedidosDeCotizacion, herramientasPara, contextoCliente, MODELO, REGLAS, REGLAS_WHATSAPP, CANALES, HERRAMIENTAS };

@@ -12,8 +12,11 @@ const mongoose = require('mongoose');
  * se congelan al empezar y no se tocan hasta que la conversación termina.
  */
 const TelegramConversacionSchema = new mongoose.Schema({
+    // En WhatsApp el chatId es "wa:<id de ManyChat>" (utils/whatsappAgente.js).
     chatId: { type: String, required: true, index: true },
-    clienteId: { type: mongoose.Schema.Types.ObjectId, ref: 'Clientes', required: true },
+    canal: { type: String, enum: ['telegram', 'whatsapp'], default: 'telegram' },
+    // Vacío solo en WhatsApp, cuando escribe un número sin ficha.
+    clienteId: { type: mongoose.Schema.Types.ObjectId, ref: 'Clientes', default: null },
     estado: { type: String, enum: ['activa', 'cerrada'], default: 'activa' },
 
     // Congelados al empezar (ver arriba).

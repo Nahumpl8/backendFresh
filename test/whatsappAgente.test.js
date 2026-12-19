@@ -1,0 +1,69 @@
+/**
+ * Pruebas del agente de WhatsApp (utils/whatsappAgente.js, utils/manychat.js y
+ * el canal 'whatsapp' de utils/telegramAgente.js). Sin base de datos ni IA.
+ *
+ *   node --test test/whatsappAgente.test.js
+ */
+
+const test = require('node:test');
+const assert = require('node:assert');
+const W = require('../utils/whatsappAgente');
+const M = require('../utils/manychat');
+const A = require('../utils/telegramAgente');
+
+const nombres = (hs) => hs.map((h) => h.name);
+
+test('partirTexto: corta en saltos de línea y no pierde nada', () => {
+    assert.deepStrictEqual(M.partirTexto('hola'), ['hola']);
+    assert.deepStrictEqual(M.partirTexto('   '), []);
+    const largo = Array.from({ length: 300 }, (_, i) => `• línea ${i} con texto de relleno`).join('\n');
+    const partes = M.partirTexto(largo);
+    assert.ok(partes.length > 1);
+    assert.ok(partes.every((p) => p.length <= 4000));
+    assert.strictEqual(partes.join('\n'), largo);
+});
+
+test('atiende: apagado por defecto, y con lista de prueba solo esos números', (t) => {
+    const antes = { ...process.env };
+    t.after(() => { process.env = antes; });
+    delete process.env.WHATSAPP_AGENTE_ACTIVO;
+    delete process.env.WHATSAPP_AGENTE_SOLO;
+    assert.strictEqual(W.atiende('7711234567'), false);
+
+    process.env.WHATSAPP_AGENTE_ACTIVO = 'true';
+    assert.strictEqual(W.atiende('7711234567'), true);
+
+    process.env.WHATSAPP_AGENTE_SOLO = '771 123 4567, +52 1 771 765 4321';
+    assert.strictEqual(W.atiende('+5217711234567'), true);
+    assert.strictEqual(W.atiende('5217717654321'), true);
+    assert.strictEqual(W.atiende('7710000000'), false);
+});
+
+test('pausado', () => {
+    const ahora = new Date('2026-12-18T12:00:00Z');
+    assert.strictEqual(W.pausado(null, ahora), false);
+    assert.strictEqual(W.pausado({ pausadoHasta: null }, ahora), false);
+    assert.strictEqual(W.pausado({ pausadoHasta: new Date('2026-12-18T13:00:00Z') }, ahora), true);
+    assert.strictEqual(W.pausado({ pausadoHasta: new Date('2026-12-18T11:00:00Z') }, ahora), false);
+});
+
+test('herramientas por canal', () => {
+    const cliente = { _id: 'x' };
+    assert.deepStrictEqual(nombres(A.herramientasPara(A.CANALES.telegram, cliente)), nombres(A.HERRAMIENTAS));
+    const wa = nombres(A.herramientasPara(A.CANALES.whatsapp, cliente));
+    assert.ok(!wa.includes('enviar_lista_precios'));
+    assert.ok(wa.includes('cotizar_pedido') && wa.includes('confirmar_pedido'));
+    const sinFicha = nombres(A.herramientasPara(A.CANALES.whatsapp, null));
+    assert.ok(!sinFicha.includes('cotizar_pedido') && !sinFicha.includes('confirmar_pedido'));
+    assert.ok(sinFicha.includes('preguntar_al_equipo') && sinFicha.includes('consultar_envio'));
+});
+
+test('reglas y contexto de WhatsApp', () => {
+    assert.match(A.REGLAS_WHATSAPP, /^Eres el asistente de pedidos de Fresh Market por WhatsApp/);
+    assert.match(A.REGLAS_WHATSAPP, /utm_source=whatsapp/);
+    assert.strictEqual(A.REGLAS, A.CANALES.telegram.reglas);          // Telegram no cambia
+    const ctx = A.contextoCliente(null, ['jueves, 24 Diciembre 2026'], new Date('2026-12-18T18:00:00Z'));
+    assert.match(ctx, /Sin ficha/);
+    assert.match(ctx, /jueves, 24 Diciembre 2026/);
+    assert.doesNotMatch(ctx, /Direcciones/);
+});
