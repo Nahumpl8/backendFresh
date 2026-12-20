@@ -33,6 +33,10 @@ const TelegramConversacionSchema = new mongoose.Schema({
     cotizacion: { type: mongoose.Schema.Types.Mixed, default: null },
     cotizadaAt: { type: Date, default: null },
 
+    // Cliente nuevo de WhatsApp (sin ficha): dirección y nombre que dio en
+    // datos_entrega. La ficha la crea /api/pedidos/new con su primer pedido.
+    prospecto: { type: mongoose.Schema.Types.Mixed, default: null },
+
     pedidosCreados: { type: [String], default: [] },
 
     // Recordatorio "¿lo confirmas?" si el cliente no respondió a la cotización (una sola vez).

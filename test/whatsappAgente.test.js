@@ -58,13 +58,15 @@ test('pausado', () => {
 
 test('herramientas por canal', () => {
     const cliente = { _id: 'x' };
-    assert.deepStrictEqual(nombres(A.herramientasPara(A.CANALES.telegram, cliente)), nombres(A.HERRAMIENTAS));
+    assert.deepStrictEqual(nombres(A.herramientasPara(A.CANALES.telegram, cliente)), nombres(A.HERRAMIENTAS).filter((n) => n !== 'datos_entrega'));
     const wa = nombres(A.herramientasPara(A.CANALES.whatsapp, cliente));
     assert.ok(wa.includes('enviar_lista_precios'));                    // como enlace al PDF
     assert.ok(wa.includes('cotizar_pedido') && wa.includes('confirmar_pedido'));
+    assert.ok(!wa.includes('datos_entrega'));                           // con ficha no hace falta
     const sinFicha = nombres(A.herramientasPara(A.CANALES.whatsapp, null));
-    assert.ok(!sinFicha.includes('cotizar_pedido') && !sinFicha.includes('confirmar_pedido'));
+    assert.ok(sinFicha.includes('datos_entrega') && sinFicha.includes('cotizar_pedido') && sinFicha.includes('confirmar_pedido'));
     assert.ok(sinFicha.includes('preguntar_al_equipo') && sinFicha.includes('consultar_envio'));
+    assert.ok(!nombres(A.herramientasPara(A.CANALES.telegram, cliente)).includes('datos_entrega'));
 });
 
 test('reglas y contexto de WhatsApp', () => {
@@ -84,4 +86,35 @@ test('esInstruccion: "Dile que…" lo redacta el agente, lo demás va tal cual',
     for (const t of ['Hola, mañana te entregamos', 'Diles que sí', 'Dilema: no hay', 'Mañana dile que sí', '']) {
         assert.ok(!A.esInstruccion(t), t);
     }
+});
+
+const cotizacionDePrueba = (envio) => ({
+    envio, total: 500 + envio,
+    documentos: [{ total: 500 + envio, envio, regalo: '', nota: '' }],
+    resumen: ['• Despensa Familiar — $500', `• Envío — ${envio ? `$${envio}` : 'gratis'}`, `TOTAL: $${500 + envio}`, 'Entrega: miércoles'].join('\n'),
+});
+
+test('aplicarBienvenida: si cobra envío, el envío va gratis', () => {
+    const r = A.aplicarBienvenida(cotizacionDePrueba(40));
+    assert.strictEqual(r.total, 500);
+    assert.strictEqual(r.documentos[0].total, 500);
+    assert.strictEqual(r.documentos[0].envio, 0);
+    assert.match(r.documentos[0].nota, /BIENVENIDA.*envío gratis/);
+    assert.match(r.resumen, /Envío — gratis 🎁/);
+    assert.match(r.resumen, /TOTAL: \$500/);
+    assert.strictEqual(r.documentos[0].regalo, '');
+});
+
+test('aplicarBienvenida: con envío gratis, penca de plátano', () => {
+    const r = A.aplicarBienvenida(cotizacionDePrueba(0));
+    assert.strictEqual(r.total, 500);
+    assert.match(r.documentos[0].regalo, /plátano/);
+    assert.match(r.resumen, /Regalo de bienvenida: penca de plátano\n• Envío/);
+});
+
+test('reglas de WhatsApp: cliente nuevo', () => {
+    assert.match(A.REGLAS_WHATSAPP, /CLIENTE NUEVO/);
+    assert.match(A.REGLAS_WHATSAPP, /¿A qué dirección te lo llevamos\?/);
+    assert.doesNotMatch(A.REGLAS_WHATSAPP, /en un solo mensaje su nombre/);
+    assert.doesNotMatch(A.REGLAS, /CLIENTE NUEVO/);                   // Telegram no cambia
 });

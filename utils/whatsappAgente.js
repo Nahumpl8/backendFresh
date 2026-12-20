@@ -83,6 +83,23 @@ async function pasarAlEquipo(chat, cliente, pregunta) {
     return true;
 }
 
+/** Primer pedido de un cliente nuevo: aviso al grupo del equipo para que lo conozcan. */
+async function avisarClienteNuevo(p) {
+    const tg = require('./telegram');
+    const E = tg.escaparHTML;
+    const c = p.cotizacion || {};
+    return require('./telegramEquipo').avisarEquipo([
+        '🆕 <b>Cliente nuevo por WhatsApp</b>',
+        '',
+        `👤 ${E(p.nombre)} · ${E(p.telefono)}`,
+        `📍 ${E(p.direccion)}`,
+        '',
+        E(c.resumen || ''),
+        '',
+        '<i>Ya quedó su ficha y su pedido. Si algo no cuadra, escríbele desde el celular.</i>',
+    ].join('\n'));
+}
+
 /**
  * Registra el mensaje y decide si el agente lo atiende. No llama a la IA.
  * Devuelve { atender: bool, motivo, chat }.
@@ -110,7 +127,7 @@ async function recibir({ subscriberId, telefono, texto }, ahora = new Date()) {
 
     if (pausado(chat, ahora)) return { atender: false, motivo: 'pausado', chat };
     if (n > MENSAJES_DIA) return { atender: false, motivo: 'limite', chat };
-    return { atender: true, chat, texto: limpio || '(mandó algo que no es texto: foto, audio o sticker)' };
+    return { atender: true, chat, texto: limpio || '(mandó algo que no es texto: foto, audio, sticker o ubicación)' };
 }
 
 /** Un mensaje del cliente → respuesta por ManyChat. Nunca lanza. */
@@ -133,6 +150,7 @@ async function atender({ subscriberId, telefono, texto }) {
             chatId,
             canal: 'whatsapp',
             clienteId: cliente ? cliente._id : null,
+            telefono: chat.telefono,
             contenido: [{ type: 'text', text: r.texto }],
             enviarFotos: async (fotos) => {
                 const urls = [...new Set(fotos.map((f) => String(f.foto || '')).filter((u) => /^https:\/\//.test(u)))];
@@ -149,6 +167,7 @@ async function atender({ subscriberId, telefono, texto }) {
                 return { ok: r.ok, nota: 'El enlace a la lista ya está en el chat.' };
             },
             preguntarEquipo: (pregunta) => pasarAlEquipo(chat, cliente, pregunta),
+            avisarClienteNuevo: (p) => avisarClienteNuevo(p),
         });
         const envio = await manychat.enviar(chat.subscriberId, [{ texto: respuesta }]);
 

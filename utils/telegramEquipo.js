@@ -142,4 +142,12 @@ async function manejarRespuesta(msg) {
     return true;
 }
 
-module.exports = { preguntarAlEquipo, manejarRespuesta, esGrupoEquipo, Handoff };
+/** Un aviso para el equipo, sin pregunta ni respuesta. Devuelve true si llegó a alguien. */
+async function avisarEquipo(texto) {
+    if (!tg.hayToken()) return false;
+    let ok = false;
+    for (const d of destinos()) ok = (await tg.enviarMensaje({ chatId: d, texto })).ok || ok;
+    return ok;
+}
+
+module.exports = { preguntarAlEquipo, avisarEquipo, manejarRespuesta, esGrupoEquipo, Handoff };

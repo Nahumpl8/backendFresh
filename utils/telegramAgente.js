@@ -22,6 +22,7 @@ const Clientes = require('../models/Clientes');
 const AppConfig = require('../models/AppConfig');
 const ColoniaEnvio = require('../models/ColoniaEnvio');
 const Conversacion = require('../models/TelegramConversacion');
+const Pedidos = require('../models/Pedidos');
 const T = require('./telegramPedidos');
 const listaSemana = require('./telegramLista');
 const { esStaging, bloqueado } = require('./entorno');
@@ -146,7 +147,7 @@ function contextoCliente(cliente, fechas, ahora = new Date()) {
         `Ahora: ${hoy} (hora de Pachuca)`,
         `Fechas de entrega disponibles: ${fechas.length ? fechas.join(' / ') : 'NINGUNA por ahora'}`,
     ];
-    if (!cliente) return ['CLIENTE', 'Sin ficha: es un número que no tenemos registrado.', '', ...cuando].join('\n');
+    if (!cliente) return ['CLIENTE', 'Sin ficha: es un número que no tenemos registrado (ver CLIENTE NUEVO).', '', ...cuando].join('\n');
 
     const d = [];
     d.push(`0 = principal: ${cliente.direccion}` +
@@ -178,9 +179,19 @@ const REGLAS_WHATSAPP = REGLAS.replace('por Telegram', 'por WhatsApp') + `
 WHATSAPP
 - Al empezar una conversación preséntate en una frase como el asistente virtual de Fresh Market y di que si prefiere hablar con una persona, te lo diga.
 - Si pide hablar con una persona, llama preguntar_al_equipo con lo que necesita y dile que en un momento le escribe alguien del equipo.
-- Si el número no tiene ficha (lo verás abajo), puedes contestar dudas del catálogo, precios y envío, pero no puedes cotizar ni confirmar pedidos. Si quiere pedir:
-  • Ofrécele hacerlo en la tienda en línea: https://freshmarket.mx/?utm_source=whatsapp&utm_medium=agente
-  • O pídele en un solo mensaje su nombre, colonia, calle y número, y qué quiere pedir con su fecha de entrega. Cuando lo tengas, llama preguntar_al_equipo con TODO eso para que lo den de alta y registren su pedido, y dile que el equipo se lo confirma por aquí.
+
+CLIENTE NUEVO (cuando abajo dice "Sin ficha")
+- Aún no nos ha comprado. En su primer pedido tiene regalo de bienvenida: envío gratis si su colonia cobra envío; si su envío ya es gratis, una penca de plátano. Díselo en tu primer mensaje, en una frase, como gancho.
+- Véndele: pregúntale qué busca, muéstrale las despensas con fotos o la lista, y recomiéndale. Pedido mínimo: una despensa, o $320 en productos.
+- Cuando ya sepa qué quiere, pide sus datos de uno en uno, con preguntas cortas y en este orden:
+  1. "¿A qué dirección te lo llevamos? (calle, número y colonia)"
+  2. "¿A nombre de quién queda el pedido?"
+  3. "¿Para qué día lo quieres?", diciendo en palabras las fechas disponibles; puede contestar como quiera ("el miércoles").
+  Si en un mensaje ya te dio varios datos, no se los vuelvas a pedir.
+- En cuanto tengas la dirección llama datos_entrega, y otra vez con todo cuando tengas el nombre. Si devuelve varias colonias, pregúntale cuál es la suya. Si no llegamos a su colonia, díselo con amabilidad y pásalo al equipo.
+- Luego cotiza y confirma igual que con cualquier cliente: el resumen ya trae el regalo de bienvenida.
+- Ya confirmado, dale las gracias y pídele, si quiere, su ubicación de WhatsApp 📍 para que el repartidor llegue más fácil. Si lo siguiente que manda no es texto, es su ubicación: agradécele y no le pidas que lo escriba.
+- Si prefiere pedir por su cuenta, también puede hacerlo en la tienda en línea: https://freshmarket.mx/?utm_source=whatsapp&utm_medium=agente
 - Después de usar preguntar_al_equipo ya no vas a contestar en este chat (lo sigue una persona): despídete diciendo que en un momento le escriben, sin hacer más preguntas.
 - Los códigos D# y P# son solo para las herramientas: nunca los escribas en tus mensajes al cliente.
 - Si te manda una foto, audio o algo que no sea texto, dile con amabilidad que por ahora solo lees texto y pídele que te lo escriba.
@@ -191,10 +202,13 @@ const CANALES = {
     whatsapp: { nombre: 'whatsapp', reglas: REGLAS_WHATSAPP, fotosSemana: false, sinLista: false },
 };
 
-/** Herramientas según canal y según si hay ficha (sin ficha no se cotiza). */
+/**
+ * Herramientas según canal y según si hay ficha. Sin ficha (solo WhatsApp) se
+ * cotiza con los datos que da el cliente en datos_entrega.
+ */
 function herramientasPara(canal, cliente) {
     return HERRAMIENTAS.filter((h) => !(canal.sinLista && h.name === 'enviar_lista_precios'))
-        .filter((h) => cliente || !['cotizar_pedido', 'confirmar_pedido'].includes(h.name));
+        .filter((h) => !cliente || h.name !== 'datos_entrega');
 }
 
 // ---------------------------------------------------------------------------
@@ -308,6 +322,21 @@ const HERRAMIENTAS = [
         },
     },
     {
+        name: 'datos_entrega',
+        description: 'Solo para un cliente nuevo (sin ficha): guarda a dónde y a nombre de quién va su pedido, y busca su colonia en la tabla de envíos. Llámala en cuanto tengas la dirección, y otra vez con todo cuando tengas el nombre.',
+        input_schema: {
+            type: 'object',
+            properties: {
+                calle_numero: { type: 'string', description: 'Calle y número, ej. "Av. Girasoles 123"' },
+                colonia: { type: 'string', description: 'Colonia, o el pueblo si es de Acayuca, Zapotlán, Tolcayuca o Tizayuca' },
+                cp: { type: 'string', description: 'Código postal, si lo dio' },
+                referencias: { type: 'string', description: 'Entre calles, color de la casa, etc., si las dio' },
+                nombre: { type: 'string', description: 'A nombre de quién queda el pedido. Vacío si aún no lo da.' },
+            },
+            required: ['calle_numero', 'colonia'],
+        },
+    },
+    {
         name: 'confirmar_pedido',
         description: 'Crea el pedido de la última cotización. SOLO si el último mensaje del cliente es un sí claro al resumen que le mostraste.',
         input_schema: { type: 'object', properties: {}, required: [] },
@@ -343,6 +372,111 @@ async function herramientaConsultarEnvio({ cp, colonia }) {
     };
 }
 
+/**
+ * Datos de entrega de un cliente nuevo de WhatsApp. No crea nada: se guardan en
+ * la conversación (`prospecto`) y la ficha la da de alta /api/pedidos/new con
+ * el primer pedido, igual que en la tienda.
+ */
+async function herramientaDatosEntrega(conv, telefono, input) {
+    const calle = String(input.calle_numero || '').trim().slice(0, 150);
+    const colonia = String(input.colonia || '').trim().slice(0, 80);
+    if (!calle || !colonia) throw new T.ErrorPedido('Pídele su calle, número y colonia.');
+    if (!/\d|s\/?n\b/i.test(calle)) throw new T.ErrorPedido('Falta el número de la casa: pregúntaselo.');
+    if (String(telefono || '').length !== 10) throw new T.ErrorPedido('No tengo su teléfono. Pásale el caso al equipo con preguntar_al_equipo.');
+
+    let zona;
+    const pueblo = T.puebloDe(colonia);
+    if (pueblo) zona = { colonia, cp: '', costoEnvio: 0, gratisJueves: false };
+    else {
+        const cp = String(input.cp || '').replace(/\D/g, '').slice(0, 5);
+        const nombre = T.normalizar(colonia);
+        const filas = (await ColoniaEnvio.find(cp ? { cp } : {}).select('cp colonia costoEnvio gratisJueves activo').lean())
+            .filter((c) => T.normalizar(c.colonia).includes(nombre));
+        const exactas = filas.filter((c) => T.normalizar(c.colonia) === nombre);
+        const opciones = exactas.length ? exactas : filas;
+        if (!opciones.length) {
+            return { ok: false, nota: 'No encontré esa colonia en nuestras rutas. Pregúntale si se escribe de otra forma o su código postal; si de verdad no está, dile que por ahora no llegamos ahí y pásalo al equipo.' };
+        }
+        if (opciones.length > 1) {
+            return {
+                ok: false, nota: 'Hay varias colonias con ese nombre: pregúntale cuál es la suya (o su CP) y vuelve a llamar datos_entrega.',
+                opciones: opciones.slice(0, 10).map((c) => `${c.colonia} (CP ${c.cp})`),
+            };
+        }
+        if (opciones[0].activo === false) {
+            return { ok: false, nota: 'Por ahora no entregamos en esa colonia. Díselo con amabilidad y pásalo al equipo con preguntar_al_equipo.' };
+        }
+        zona = opciones[0];
+    }
+
+    const referencias = String(input.referencias || '').trim().slice(0, 150);
+    conv.prospecto = {
+        nombre: String(input.nombre || '').trim().slice(0, 80),
+        telefono: String(telefono),
+        direccion: `${calle}, ${zona.colonia}${referencias ? ` (${referencias})` : ''}`,
+        colonia: zona.colonia, cp: zona.cp || '',
+        costoEnvio: Number(zona.costoEnvio) || 0, gratisJueves: zona.gratisJueves === true,
+    };
+    conv.markModified('prospecto');
+    const p = conv.prospecto;
+    return {
+        ok: true,
+        direccion: p.direccion,
+        envio: textoEnvio(p),
+        bienvenida: p.costoEnvio > 0
+            ? `envío gratis (normalmente ${T.dinero(p.costoEnvio)})${p.gratisJueves ? '; si lo entregamos en jueves el envío ya es gratis y el regalo es una penca de plátano' : ''}`
+            : 'una penca de plátano de regalo',
+        ...(p.nombre ? {} : { falta: 'el nombre: pregúntale a nombre de quién queda el pedido' }),
+    };
+}
+
+/** La ficha de un cliente nuevo, armada con lo de datos_entrega (no está en la base). */
+function clienteDeProspecto(conv) {
+    const p = conv.prospecto;
+    if (!p || !p.direccion) throw new T.ErrorPedido('Antes de cotizar pídele su dirección (calle, número y colonia) y llama datos_entrega.');
+    if (!p.nombre) throw new T.ErrorPedido('Antes de cotizar pregúntale a nombre de quién queda el pedido y llama datos_entrega con el nombre.');
+    return { nombre: p.nombre, telefono: p.telefono, direccion: p.direccion, gpsLink: '', colonia: p.colonia, cp: p.cp,
+        costoEnvio: p.costoEnvio, gratisJueves: p.gratisJueves, misDirecciones: [] };
+}
+
+const REGALO_BIENVENIDA = 'Penca de plátano (bienvenida)';
+
+/**
+ * Regalo de bienvenida del primer pedido de un cliente nuevo de WhatsApp:
+ * envío gratis si esa entrega lo cobra; si no, una penca de plátano.
+ * Cambia la cotización `r` (de T.cotizar) y la devuelve.
+ */
+function aplicarBienvenida(r) {
+    const d0 = r.documentos[0];
+    const lineas = r.resumen.split('\n');
+    const iEnvio = lineas.findIndex((l) => l.startsWith('• Envío'));
+    const nota = (t) => { d0.nota = [d0.nota, t].filter(Boolean).join(' · '); };
+    if (r.envio > 0) {
+        nota(`BIENVENIDA WhatsApp: envío gratis (${T.dinero(r.envio)})`);
+        d0.total -= r.envio;
+        d0.envio = 0;
+        r.total -= r.envio;
+        if (iEnvio >= 0) lineas[iEnvio] = `• Envío — gratis 🎁 regalo de bienvenida (antes ${T.dinero(r.envio)})`;
+        r.envio = 0;
+    } else {
+        nota('BIENVENIDA WhatsApp: penca de plátano de regalo');
+        d0.regalo = [d0.regalo, REGALO_BIENVENIDA].filter(Boolean).join(', ');
+        if (iEnvio >= 0) lineas.splice(iEnvio, 0, '• 🎁 Regalo de bienvenida: penca de plátano');
+    }
+    const iTotal = lineas.findIndex((l) => l.startsWith('TOTAL: '));
+    if (iTotal >= 0) lineas[iTotal] = lineas[iTotal].replace(/^TOTAL: \$[\d,]+/, `TOTAL: ${T.dinero(r.total)}`);
+    r.resumen = lineas.join('\n');
+    r.bienvenida = true;
+    return r;
+}
+
+/** ¿Ya hay pedidos con ese teléfono? (mismo criterio de sufijo que buscarCliente). */
+async function yaPidio(telefono) {
+    const t = String(telefono || '').replace(/\D/g, '').slice(-10);
+    if (t.length !== 10) return true;
+    return Boolean(await Pedidos.exists({ telefono: { $regex: t.split('').join('\\D*') + '\\D*$' } }));
+}
+
 async function herramientaCotizar(conv, cliente, input) {
     const [precios, cfg] = await Promise.all([
         T.preciosActuales(),
@@ -353,9 +487,12 @@ async function herramientaCotizar(conv, cliente, input) {
         throw new T.ErrorPedido('Ya cerramos los pedidos de esta semana. Las nuevas opciones salen el lunes después de las 11 am.');
     }
     const fechasValidas = T.fechasDisponibles((cfg && cfg.fechas) || []);
+    const nuevo = !cliente;
+    if (nuevo) cliente = clienteDeProspecto(conv);
     const r = T.cotizar(input, {
         snap: conv.snapshot, preciosActuales: precios, cliente, fechasValidas, regalos: (cfg && cfg.regalos) || [],
     });
+    if (nuevo && !(await yaPidio(cliente.telefono))) aplicarBienvenida(r);
     if (conv.canal === 'whatsapp') {
         r.documentos = r.documentos.map((d) => ({
             ...d, via: 'whatsapp-agente', fuente: 'whatsapp', utm: { source: 'whatsapp', medium: 'agente', campaign: 'chat' },
@@ -374,6 +511,7 @@ async function herramientaCotizar(conv, cliente, input) {
     return {
         ok: true, resumen: r.resumen, total: r.total, avisos: r.avisos,
         ...(r.regaloPendiente ? { regaloPendiente: r.regaloPendiente } : {}),
+        ...(r.bienvenida ? { bienvenida: 'El regalo de bienvenida ya está en el resumen.' } : {}),
     };
 }
 
@@ -541,10 +679,10 @@ function enSerie(chatId, fn) {
  * Procesa un mensaje del cliente y devuelve el texto a responder.
  * @param contenido  bloques de contenido del usuario (texto y/o imágenes)
  * @param canal      'telegram' (por defecto) o 'whatsapp'. En WhatsApp puede
- *                   escribir alguien sin ficha (clienteId vacío): contesta dudas
- *                   pero no cotiza.
+ *                   escribir alguien sin ficha (clienteId vacío): se cotiza con
+ *                   lo que da en datos_entrega (`telefono` es el de WhatsApp).
  */
-function responderCliente({ chatId, clienteId, contenido, enviarFotos, enviarLista, preguntarEquipo, canal: nombreCanal = 'telegram' }) {
+function responderCliente({ chatId, clienteId, telefono, contenido, enviarFotos, enviarLista, preguntarEquipo, avisarClienteNuevo, canal: nombreCanal = 'telegram' }) {
     const canal = CANALES[nombreCanal] || CANALES.telegram;
     return enSerie(String(chatId), async () => {
         if (!iaPermitida()) {
@@ -641,8 +779,14 @@ function responderCliente({ chatId, clienteId, contenido, enviarFotos, enviarLis
                             : { ok: false, nota: 'No pude avisar al equipo. Pide al cliente que lo intente más tarde.' };
                     } else if (b.name === 'consultar_envio') {
                         salida = await herramientaConsultarEnvio(b.input || {});
-                    } else if (b.name === 'cotizar_pedido' && cliente) salida = await herramientaCotizar(conv, cliente, b.input || {});
-                    else if (b.name === 'confirmar_pedido' && cliente) salida = await herramientaConfirmar(conv);
+                    } else if (b.name === 'datos_entrega' && !cliente) {
+                        salida = await herramientaDatosEntrega(conv, telefono, b.input || {});
+                    } else if (b.name === 'cotizar_pedido') salida = await herramientaCotizar(conv, cliente, b.input || {});
+                    else if (b.name === 'confirmar_pedido') {
+                        const cotizacion = conv.cotizacion;
+                        salida = await herramientaConfirmar(conv);
+                        if (!cliente && avisarClienteNuevo) avisarClienteNuevo({ ...conv.prospecto, cotizacion }).catch(() => {});
+                    }
                     else { salida = { error: `Herramienta desconocida: ${b.name}` }; esError = true; }
                 } catch (e) {
                     salida = { error: e.message };
@@ -712,4 +856,4 @@ function costoUSD(tokens) {
     return (tokens.entrada * 0.10 + tokens.cacheEscritura * 0.125 + tokens.cacheLectura * 0.01 + tokens.salida * 0.50) / 1e6;
 }
 
-module.exports = { responderCliente, redactarParaCliente, esInstruccion, cerrarConversacion, reclamarRecordatorio, confirmarDesdeRecordatorio, iaPermitida, costoUSD, crearPedidosDeCotizacion, herramientasPara, contextoCliente, MODELO, REGLAS, REGLAS_WHATSAPP, CANALES, HERRAMIENTAS };
+module.exports = { responderCliente, redactarParaCliente, aplicarBienvenida, esInstruccion, cerrarConversacion, reclamarRecordatorio, confirmarDesdeRecordatorio, iaPermitida, costoUSD, crearPedidosDeCotizacion, herramientasPara, contextoCliente, MODELO, REGLAS, REGLAS_WHATSAPP, CANALES, HERRAMIENTAS };
