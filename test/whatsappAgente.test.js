@@ -60,7 +60,7 @@ test('herramientas por canal', () => {
     const cliente = { _id: 'x' };
     assert.deepStrictEqual(nombres(A.herramientasPara(A.CANALES.telegram, cliente)), nombres(A.HERRAMIENTAS));
     const wa = nombres(A.herramientasPara(A.CANALES.whatsapp, cliente));
-    assert.ok(!wa.includes('enviar_lista_precios'));
+    assert.ok(wa.includes('enviar_lista_precios'));                    // como enlace al PDF
     assert.ok(wa.includes('cotizar_pedido') && wa.includes('confirmar_pedido'));
     const sinFicha = nombres(A.herramientasPara(A.CANALES.whatsapp, null));
     assert.ok(!sinFicha.includes('cotizar_pedido') && !sinFicha.includes('confirmar_pedido'));

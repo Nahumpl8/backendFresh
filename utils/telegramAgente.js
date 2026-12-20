@@ -183,11 +183,12 @@ WHATSAPP
   • O pídele en un solo mensaje su nombre, colonia, calle y número, y qué quiere pedir con su fecha de entrega. Cuando lo tengas, llama preguntar_al_equipo con TODO eso para que lo den de alta y registren su pedido, y dile que el equipo se lo confirma por aquí.
 - Después de usar preguntar_al_equipo ya no vas a contestar en este chat (lo sigue una persona): despídete diciendo que en un momento le escriben, sin hacer más preguntas.
 - Los códigos D# y P# son solo para las herramientas: nunca los escribas en tus mensajes al cliente.
-- Si te manda una foto, audio o algo que no sea texto, dile con amabilidad que por ahora solo lees texto y pídele que te lo escriba.`;
+- Si te manda una foto, audio o algo que no sea texto, dile con amabilidad que por ahora solo lees texto y pídele que te lo escriba.
+- La lista de precios llega como enlace al PDF (enviar_lista_precios lo manda solo): dile que lo abra para verla y que te escriba lo que quiera pedir.`;
 
 const CANALES = {
     telegram: { nombre: 'telegram', reglas: REGLAS, fotosSemana: true, sinLista: false },
-    whatsapp: { nombre: 'whatsapp', reglas: REGLAS_WHATSAPP, fotosSemana: false, sinLista: true },
+    whatsapp: { nombre: 'whatsapp', reglas: REGLAS_WHATSAPP, fotosSemana: false, sinLista: false },
 };
 
 /** Herramientas según canal y según si hay ficha (sin ficha no se cotiza). */
@@ -631,7 +632,7 @@ function responderCliente({ chatId, clienteId, contenido, enviarFotos, enviarLis
                             : { ok: false, enviadas: 0, nota: 'No había fotos para eso; descríbelo con palabras.' };
                     } else if (b.name === 'enviar_lista_precios') {
                         const r = enviarLista ? await enviarLista() : { ok: false };
-                        salida = r.ok ? { ok: true, nota: 'El PDF ya está en el chat.' } : { ok: false, nota: 'No se pudo mandar el PDF.' };
+                        salida = r.ok ? { ok: true, nota: r.nota || 'El PDF ya está en el chat.' } : { ok: false, nota: 'No se pudo mandar el PDF.' };
                     } else if (b.name === 'preguntar_al_equipo') {
                         const pregunta = String((b.input && b.input.pregunta) || '').trim();
                         const ok = pregunta && preguntarEquipo ? await preguntarEquipo(pregunta) : false;

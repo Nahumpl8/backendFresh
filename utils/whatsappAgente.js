@@ -21,6 +21,7 @@ const manychat = require('./manychat');
 const PAUSA_H = 12;                // tras pasarle el chat al equipo
 const MENSAJES_DIA = 60;           // por contacto: más que eso huele a abuso o a un bucle
 const DUPLICADO_SEG = 20;          // mismo texto otra vez en este lapso = reintento de ManyChat
+const URL_LISTA = `${process.env.BASE_URL || 'https://backendfresh-production.up.railway.app'}/api/whatsapp/lista.pdf`;
 
 const limpiarTelefono = (t) => String(t || '').replace(/\D/g, '').slice(-10);
 const diaMX = (d = new Date()) => d.toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
@@ -136,6 +137,11 @@ async function atender({ subscriberId, telefono, texto }) {
             enviarFotos: async (fotos) => {
                 const urls = [...new Set(fotos.map((f) => String(f.foto || '')).filter((u) => /^https:\/\//.test(u)))];
                 return urls.length ? (await manychat.enviar(chat.subscriberId, urls.map((u) => ({ imagen: u })))).enviados : 0;
+            },
+            // ManyChat no manda archivos por WhatsApp: va el enlace al PDF (routes/whatsapp.js).
+            enviarLista: async () => {
+                const r = await manychat.enviar(chat.subscriberId, [{ texto: `📄 Lista de precios de la semana:\n${URL_LISTA}` }]);
+                return { ok: r.ok, nota: 'El enlace a la lista ya está en el chat.' };
             },
             preguntarEquipo: (pregunta) => pasarAlEquipo(chat, cliente, pregunta),
         });

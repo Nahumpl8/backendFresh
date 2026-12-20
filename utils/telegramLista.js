@@ -148,6 +148,35 @@ async function enviarLista(chatId, { avisar } = {}) {
     return { ok: r.ok, origen: 'generada', desdeCache: false, desc: r.desc };
 }
 
+/**
+ * El PDF mismo, para quien no lo recibe por Telegram (el agente de WhatsApp
+ * manda un enlace: GET /api/whatsapp/lista.pdf). La misma prioridad que
+ * enviarLista: la de Canva vigente y, si no, la generada. Se guarda en memoria
+ * mientras no cambie. Devuelve { buffer, nombre }.
+ */
+let pdfEnMemoria = null;       // { clave, buffer, nombre }
+async function pdfLista() {
+    const { vigente } = await listaManualVigente();
+    if (vigente) {
+        if (pdfEnMemoria && pdfEnMemoria.clave === vigente.fileId) return pdfEnMemoria;
+        const a = await tg.descargarArchivo(vigente.fileId, 20 * 1024 * 1024);   // tope de getFile en Telegram
+        if (a) {
+            pdfEnMemoria = { clave: vigente.fileId, buffer: Buffer.from(a.base64, 'base64'), nombre: vigente.nombre || 'Lista Fresh Market.pdf' };
+            return pdfEnMemoria;
+        }
+        console.warn('⚠️ lista manual: no se pudo descargar, uso la generada');
+    }
+    const huella = await L.huellaActual();
+    if (pdfEnMemoria && pdfEnMemoria.clave === huella) return pdfEnMemoria;
+    if (!generando) {
+        generando = L.generarDesdeBase().finally(() => { generando = null; });
+    }
+    const pdf = await generando;
+    const fecha = new Date(pdf.generadoAt).toISOString().slice(0, 10);
+    pdfEnMemoria = { clave: pdf.huella, buffer: pdf.buffer, nombre: `Lista Fresh Market ${fecha}.pdf` };
+    return pdfEnMemoria;
+}
+
 // ---------------------------------------------------------------------------
 // Imágenes de la semana (promociones y regalos, las de Canva)
 // ---------------------------------------------------------------------------
@@ -173,6 +202,6 @@ async function imagenSemana(tipo) {
 }
 
 module.exports = {
-    enviarLista, guardarListaManual, quitarListaManual, listaManualVigente, esAdmin,
+    enviarLista, pdfLista, guardarListaManual, quitarListaManual, listaManualVigente, esAdmin,
     guardarImagenSemana, imagenSemana, TIPOS_IMAGEN,
 };

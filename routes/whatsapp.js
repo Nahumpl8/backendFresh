@@ -10,6 +10,7 @@
  *   Se monta antes de utils/accesoApi.js con su propio límite de cuerpo (ver
  *   index.js), como el webhook de Telegram.
  *   GET /api/whatsapp/foto/<url en base64url>.jpg: fotos del catálogo en JPEG.
+ *   GET /api/whatsapp/lista.pdf: la lista de precios, para mandarla como enlace.
  *
  * `panel`: con admin, para ver los chats y pausar o reanudar el agente.
  *   GET  /api/whatsapp-agente/chats
@@ -43,6 +44,25 @@ webhook.post('/manychat', (req, res) => {
     // ManyChat no hace nada con la respuesta: el mensaje llega aparte, por su API.
     res.json({ ok: true, atiende });
     if (atiende) W.atender(datos).catch(() => {});
+});
+
+/**
+ * GET /api/whatsapp/lista.pdf — la lista de precios vigente (utils/telegramLista.js).
+ * WhatsApp por ManyChat no manda archivos: el agente manda este enlace.
+ */
+webhook.get('/lista.pdf', async (req, res) => {
+    try {
+        const pdf = await require('../utils/telegramLista').pdfLista();
+        if (!pdf) return res.status(503).end();
+        res.set({
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `inline; filename="${pdf.nombre.replace(/[^\w .-]/g, '')}"`,
+            'Cache-Control': 'public, max-age=600',
+        }).send(pdf.buffer);
+    } catch (e) {
+        console.error('❌ lista WhatsApp:', e.message);
+        res.status(502).end();
+    }
 });
 
 /**

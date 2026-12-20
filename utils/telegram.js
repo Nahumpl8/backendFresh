@@ -202,7 +202,8 @@ async function descargarArchivo(fileId, maxBytes = 5 * 1024 * 1024) {
             responseType: 'arraybuffer', timeout: 20000, maxContentLength: maxBytes,
         });
         const ruta = info.resultado.file_path.toLowerCase();
-        const mediaType = ruta.endsWith('.png') ? 'image/png' : ruta.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
+        const mediaType = ruta.endsWith('.pdf') ? 'application/pdf'
+            : ruta.endsWith('.png') ? 'image/png' : ruta.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
         return { base64: Buffer.from(r.data).toString('base64'), mediaType };
     } catch (e) {
         console.error('⚠️ descargarArchivo:', e.message);
