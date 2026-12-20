@@ -9,6 +9,7 @@
  *   (ManyChat solo espera ~10 s y una respuesta con herramientas tarda más).
  *   Se monta antes de utils/accesoApi.js con su propio límite de cuerpo (ver
  *   index.js), como el webhook de Telegram.
+ *   GET /api/whatsapp/foto/<url en base64url>.jpg: fotos del catálogo en JPEG.
  *
  * `panel`: con admin, para ver los chats y pausar o reanudar el agente.
  *   GET  /api/whatsapp-agente/chats
@@ -17,6 +18,8 @@
  */
 const express = require('express');
 const crypto = require('crypto');
+const axios = require('axios');
+const sharp = require('sharp');
 const W = require('../utils/whatsappAgente');
 const WhatsAppChat = require('../models/WhatsAppChat');
 
@@ -40,6 +43,41 @@ webhook.post('/manychat', (req, res) => {
     // ManyChat no hace nada con la respuesta: el mensaje llega aparte, por su API.
     res.json({ ok: true, atiende });
     if (atiende) W.atender(datos).catch(() => {});
+});
+
+/**
+ * GET /api/whatsapp/foto/<url en base64url>.jpg — la foto en JPEG para
+ * WhatsApp, que no acepta WebP (ver utils/manychat.js). Sin clave porque la
+ * descarga ManyChat; solo convierte fotos de los hosts del catálogo.
+ */
+const HOSTS_FOTOS = ['i.ibb.co', 'www.freshmarket.mx', 'freshmarket.mx'];
+const fotosJpg = new Map();          // url -> Buffer, las últimas 60
+webhook.get('/foto/:clave.jpg', async (req, res) => {
+    let url;
+    try {
+        url = new URL(Buffer.from(req.params.clave, 'base64url').toString());
+    } catch {
+        return res.status(400).end();
+    }
+    if (url.protocol !== 'https:' || !HOSTS_FOTOS.includes(url.hostname)) return res.status(404).end();
+    try {
+        let jpg = fotosJpg.get(url.href);
+        if (!jpg) {
+            const r = await axios.get(url.href, { responseType: 'arraybuffer', timeout: 15000, maxContentLength: 8 * 1024 * 1024 });
+            jpg = await sharp(Buffer.from(r.data))
+                .rotate()
+                .resize(1080, 1080, { fit: 'inside', withoutEnlargement: true })
+                .flatten({ background: '#ffffff' })
+                .jpeg({ quality: 82, mozjpeg: true })
+                .toBuffer();
+            fotosJpg.set(url.href, jpg);
+            if (fotosJpg.size > 60) fotosJpg.delete(fotosJpg.keys().next().value);
+        }
+        res.set('Cache-Control', 'public, max-age=86400').type('image/jpeg').send(jpg);
+    } catch (e) {
+        console.error('❌ foto WhatsApp:', e.message);
+        res.status(502).end();
+    }
 });
 
 const panel = express.Router();

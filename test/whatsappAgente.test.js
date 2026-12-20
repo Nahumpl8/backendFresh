@@ -23,6 +23,15 @@ test('partirTexto: corta en saltos de línea y no pierde nada', () => {
     assert.strictEqual(partes.join('\n'), largo);
 });
 
+test('urlImagen: JPEG y PNG tal cual, lo demás por el convertidor', () => {
+    assert.strictEqual(M.urlImagen('https://i.ibb.co/x/a.jpg'), 'https://i.ibb.co/x/a.jpg');
+    assert.strictEqual(M.urlImagen('https://i.ibb.co/x/a.PNG'), 'https://i.ibb.co/x/a.PNG');
+    const u = M.urlImagen('https://i.ibb.co/x/a.webp');
+    const m = u.match(/\/api\/whatsapp\/foto\/([A-Za-z0-9_-]+)\.jpg$/);
+    assert.ok(m);
+    assert.strictEqual(Buffer.from(m[1], 'base64url').toString(), 'https://i.ibb.co/x/a.webp');
+});
+
 test('atiende: apagado por defecto, y con lista de prueba solo esos números', (t) => {
     const antes = { ...process.env };
     t.after(() => { process.env = antes; });

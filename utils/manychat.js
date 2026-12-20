@@ -17,6 +17,17 @@ const { esStaging } = require('./entorno');
 
 const URL = 'https://api.manychat.com/fb/sending/sendContent';
 const MAX_TEXTO = 4000;            // WhatsApp corta en 4096
+const BASE_URL = process.env.BASE_URL || 'https://backendfresh-production.up.railway.app';
+
+/**
+ * WhatsApp solo acepta JPEG y PNG, y las fotos del catálogo son WebP: esas se
+ * mandan por /api/whatsapp/foto/<url en base64url>.jpg (routes/whatsapp.js),
+ * que las convierte.
+ */
+function urlImagen(u) {
+    if (/\.(jpe?g|png)(\?|$)/i.test(u)) return u;
+    return `${BASE_URL}/api/whatsapp/foto/${Buffer.from(u).toString('base64url')}.jpg`;
+}
 
 const bandeja = [];                // lo que se habría mandado (pruebas)
 
@@ -44,7 +55,7 @@ function partirTexto(texto) {
 async function enviar(subscriberId, mensajes) {
     const messages = [];
     for (const m of mensajes) {
-        if (m.imagen) messages.push({ type: 'image', url: m.imagen });
+        if (m.imagen) messages.push({ type: 'image', url: urlImagen(m.imagen) });
         else for (const t of partirTexto(m.texto)) messages.push({ type: 'text', text: t });
     }
     if (!messages.length) return { ok: true, enviados: 0 };
@@ -65,7 +76,7 @@ async function enviar(subscriberId, mensajes) {
                 data: { version: 'v2', content: { type: 'whatsapp', messages: messages.slice(i, i + 10) } },
             }, {
                 headers: { Authorization: `Bearer ${process.env.MANYCHAT_API_KEY}` },
-                timeout: 15000,
+                timeout: 40000,            // con imágenes ManyChat espera a descargarlas
                 validateStatus: () => true,
             });
             if (r.status >= 300 || (r.data && r.data.status !== 'success')) {
@@ -81,4 +92,4 @@ async function enviar(subscriberId, mensajes) {
     return { ok: true, enviados };
 }
 
-module.exports = { enviar, partirTexto, puedeEnviar, bandeja };
+module.exports = { enviar, partirTexto, puedeEnviar, urlImagen, bandeja };
