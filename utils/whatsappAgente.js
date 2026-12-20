@@ -138,8 +138,13 @@ async function atender({ subscriberId, telefono, texto }) {
                 const urls = [...new Set(fotos.map((f) => String(f.foto || '')).filter((u) => /^https:\/\//.test(u)))];
                 return urls.length ? (await manychat.enviar(chat.subscriberId, urls.map((u) => ({ imagen: u })))).enviados : 0;
             },
-            // ManyChat no manda archivos por WhatsApp: va el enlace al PDF (routes/whatsapp.js).
+            // La API de ManyChat no manda archivos por WhatsApp: el PDF va en una
+            // automatización (MANYCHAT_FLUJO_LISTA) y, si no hay o falla, el enlace.
             enviarLista: async () => {
+                const flujo = process.env.MANYCHAT_FLUJO_LISTA;
+                if (flujo && (await manychat.enviarFlujo(chat.subscriberId, flujo)).ok) {
+                    return { ok: true, nota: 'El PDF de la lista ya está en el chat.' };
+                }
                 const r = await manychat.enviar(chat.subscriberId, [{ texto: `📄 Lista de precios de la semana:\n${URL_LISTA}` }]);
                 return { ok: r.ok, nota: 'El enlace a la lista ya está en el chat.' };
             },

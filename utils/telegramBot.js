@@ -666,6 +666,9 @@ async function confirmarListaManual(chat, from, archivo) {
         `Se la mandaré a quien la pida hasta el <b>${E(vence)} a las 7 pm</b>, cuando cierran los pedidos de la semana. ` +
         'Si el lunes no subes la nueva, mandaré la generada con los precios del panel.\n\n' +
         '⚠️ El bot cobra los precios del panel: si cambiaste alguno en el PDF, cámbialo también allí.\n\n' +
+        (process.env.MANYCHAT_FLUJO_LISTA
+            ? '📲 En WhatsApp el agente manda el PDF que está en ManyChat: súbelo también en Automatización → <b>Lista de precios (agente)</b> y publica.\n\n'
+            : '') +
         'Para volver a la generada antes: /quitarlista');
 }
 

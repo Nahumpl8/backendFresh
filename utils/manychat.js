@@ -92,4 +92,30 @@ async function enviar(subscriberId, mensajes) {
     return { ok: true, enviados };
 }
 
-module.exports = { enviar, partirTexto, puedeEnviar, urlImagen, bandeja };
+/**
+ * Dispara una automatización de ManyChat (sendFlow). Sirve para lo que la API
+ * no manda por WhatsApp, como archivos: la lista de precios en PDF vive en una
+ * automatización. Devuelve { ok } y nunca lanza.
+ */
+async function enviarFlujo(subscriberId, flowNs) {
+    if (!puedeEnviar()) {
+        bandeja.push({ subscriberId: String(subscriberId), flujo: flowNs, at: new Date() });
+        console.log(`📭 ManyChat (sin enviar) → ${subscriberId}: [automatización ${flowNs}]`);
+        return { ok: true, simulado: true };
+    }
+    try {
+        const r = await axios.post('https://api.manychat.com/fb/sending/sendFlow',
+            { subscriber_id: String(subscriberId), flow_ns: flowNs },
+            { headers: { Authorization: `Bearer ${process.env.MANYCHAT_API_KEY}` }, timeout: 15000, validateStatus: () => true });
+        if (r.status >= 300 || (r.data && r.data.status !== 'success')) {
+            console.error('❌ ManyChat sendFlow:', r.status, JSON.stringify(r.data).slice(0, 300));
+            return { ok: false };
+        }
+        return { ok: true };
+    } catch (e) {
+        console.error('❌ ManyChat sendFlow:', e.message);
+        return { ok: false };
+    }
+}
+
+module.exports = { enviar, enviarFlujo, partirTexto, puedeEnviar, urlImagen, bandeja };

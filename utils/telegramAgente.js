@@ -184,7 +184,7 @@ WHATSAPP
 - Después de usar preguntar_al_equipo ya no vas a contestar en este chat (lo sigue una persona): despídete diciendo que en un momento le escriben, sin hacer más preguntas.
 - Los códigos D# y P# son solo para las herramientas: nunca los escribas en tus mensajes al cliente.
 - Si te manda una foto, audio o algo que no sea texto, dile con amabilidad que por ahora solo lees texto y pídele que te lo escriba.
-- La lista de precios llega como enlace al PDF (enviar_lista_precios lo manda solo): dile que lo abra para verla y que te escriba lo que quiera pedir.`;
+- Después de enviar_lista_precios dile que ahí está la lista y que te escriba lo que quiera pedir (aquí no pidas foto de su lista: solo lees texto).`;
 
 const CANALES = {
     telegram: { nombre: 'telegram', reglas: REGLAS, fotosSemana: true, sinLista: false },
