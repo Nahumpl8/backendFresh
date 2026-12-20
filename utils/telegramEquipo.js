@@ -83,6 +83,18 @@ async function manejarRespuesta(msg) {
     const quien = (msg.from && (msg.from.first_name || msg.from.username)) || 'Equipo';
     let r;
     let texto = '';
+    // "Dile que…": el agente lo redacta para el cliente; lo demás va tal cual.
+    let redactado = null;
+    if (msg.text && require('./telegramAgente').esInstruccion(msg.text)) {
+        await tg.enviarAccion(msg.chat.id, 'typing');
+        redactado = await require('./telegramAgente').redactarParaCliente({
+            instruccion: msg.text.trim(), pregunta: h.pregunta, nombre: h.clienteNombre,
+        });
+        if (!redactado) {
+            await tg.enviarMensaje({ chatId: msg.chat.id, texto: '⚠️ No pude redactarlo. Escríbele el mensaje tal como quieres que le llegue.', replyTo: msg.message_id });
+            return true;
+        }
+    }
     const esWhatsApp = h.clienteChatId.startsWith('wa:');
     if (esWhatsApp) {
         // Cliente de WhatsApp (utils/whatsappAgente.js): se le manda por ManyChat, solo texto.
@@ -90,7 +102,7 @@ async function manejarRespuesta(msg) {
             await tg.enviarMensaje({ chatId: msg.chat.id, texto: 'A WhatsApp solo puedo reenviar texto. Las fotos mándalas desde el celular.', replyTo: msg.message_id });
             return true;
         }
-        texto = msg.text.trim();
+        texto = redactado || msg.text.trim();
         const envio = await require('./manychat').enviar(h.clienteChatId.slice(3), [{ texto }]);
         r = envio.ok ? { ok: true } : { ok: false, desc: 'ManyChat no lo aceptó (¿pasaron más de 24 h desde su último mensaje?)' };
     } else if (msg.photo && msg.photo.length) {
@@ -101,7 +113,7 @@ async function manejarRespuesta(msg) {
             pie: '💬 <b>Fresh Market</b>' + (texto ? `\n\n${E(texto)}` : ''),
         });
     } else if (msg.text) {
-        texto = msg.text.trim();
+        texto = redactado || msg.text.trim();
         r = await tg.enviarMensaje({ chatId: h.clienteChatId, texto: `💬 <b>Respuesta de Fresh Market</b>\n\n${E(texto)}` });
     } else {
         await tg.enviarMensaje({ chatId: msg.chat.id, texto: 'Por ahora solo puedo reenviar texto o fotos.', replyTo: msg.message_id });
@@ -119,7 +131,7 @@ async function manejarRespuesta(msg) {
     // La confirmación también queda ligada al cliente: se puede seguir contestando sobre ella.
     const ok = await tg.enviarMensaje({
         chatId: msg.chat.id, replyTo: msg.message_id, disableNotification: true,
-        texto: `✅ Se lo mandé a ${E(h.clienteNombre || 'el cliente')}.`,
+        texto: `✅ Se lo mandé a ${E(h.clienteNombre || 'el cliente')}` + (redactado ? `:\n\n«${E(redactado)}»` : '.'),
     });
     if (ok.ok) {
         await Handoff.create({

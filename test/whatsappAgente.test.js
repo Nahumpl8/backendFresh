@@ -76,3 +76,12 @@ test('reglas y contexto de WhatsApp', () => {
     assert.match(ctx, /jueves, 24 Diciembre 2026/);
     assert.doesNotMatch(ctx, /Direcciones/);
 });
+
+test('esInstruccion: "Dile que…" lo redacta el agente, lo demás va tal cual', () => {
+    for (const t of ['Dile con tus palabras que mañana salen', 'dile que sí', 'Pregúntale su colonia', 'avísale que ya va', 'Explícale cómo pagar', 'Coméntale que hay promo']) {
+        assert.ok(A.esInstruccion(t), t);
+    }
+    for (const t of ['Hola, mañana te entregamos', 'Diles que sí', 'Dilema: no hay', 'Mañana dile que sí', '']) {
+        assert.ok(!A.esInstruccion(t), t);
+    }
+});

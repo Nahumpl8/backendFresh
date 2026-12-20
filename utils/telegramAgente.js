@@ -669,9 +669,47 @@ function responderCliente({ chatId, clienteId, contenido, enviarFotos, enviarLis
     });
 }
 
+/**
+ * Instrucción del equipo para el cliente ("Dile que…", "Pregúntale…"): la
+ * respuesta con «Responder» en Telegram (utils/telegramEquipo.js) que el agente
+ * redacta en vez de mandarla tal cual.
+ */
+const esInstruccion = (texto) => /^\s*(d[ií]le|d[ií]gale|expl[ií]ca(le|selo)|preg[uú]nta(le|selo)|av[ií]sa(le|selo)|com[eé]nta(le|selo))(?![\p{L}])/iu.test(String(texto || ''));
+
+/**
+ * Escribe el mensaje para el cliente a partir de la instrucción del equipo.
+ * Devuelve el texto, o null si la IA no está disponible o falla.
+ */
+async function redactarParaCliente({ instruccion, pregunta, nombre }) {
+    if (!iaPermitida()) return null;
+    try {
+        const resp = await anthropic().messages.create({
+            model: MODELO,
+            max_tokens: 800,
+            output_config: { effort: 'low' },
+            system: 'Eres el asistente de Fresh Market (despensas y productos frescos a domicilio en Pachuca). ' +
+                'El cliente pidió ayuda y el equipo te dice qué contestarle. Escribe SOLO el mensaje para el cliente: ' +
+                'tuteo, cercano y breve, texto plano sin markdown, emojis con moderación. ' +
+                'Usa solo los datos de la instrucción, sin inventar precios, fechas ni promesas. ' +
+                'No digas que el equipo te pidió decirlo ni repitas la instrucción.',
+            messages: [{
+                role: 'user',
+                content: `Cliente: ${String(nombre || '').split('-')[0].trim() || 'sin nombre'}\n` +
+                    `Lo que pidió el cliente: ${pregunta || '(no hay detalle)'}\n\n` +
+                    `Instrucción del equipo: ${instruccion}`,
+            }],
+        });
+        const texto = (resp.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+        return resp.stop_reason === 'end_turn' && texto ? texto : null;
+    } catch (e) {
+        console.error('❌ redactar para cliente:', e.message);
+        return null;
+    }
+}
+
 /** Costo aproximado en USD de una conversación (Haiku 5.5, prompts ≤100K tokens). */
 function costoUSD(tokens) {
     return (tokens.entrada * 0.10 + tokens.cacheEscritura * 0.125 + tokens.cacheLectura * 0.01 + tokens.salida * 0.50) / 1e6;
 }
 
-module.exports = { responderCliente, cerrarConversacion, reclamarRecordatorio, confirmarDesdeRecordatorio, iaPermitida, costoUSD, crearPedidosDeCotizacion, herramientasPara, contextoCliente, MODELO, REGLAS, REGLAS_WHATSAPP, CANALES, HERRAMIENTAS };
+module.exports = { responderCliente, redactarParaCliente, esInstruccion, cerrarConversacion, reclamarRecordatorio, confirmarDesdeRecordatorio, iaPermitida, costoUSD, crearPedidosDeCotizacion, herramientasPara, contextoCliente, MODELO, REGLAS, REGLAS_WHATSAPP, CANALES, HERRAMIENTAS };
