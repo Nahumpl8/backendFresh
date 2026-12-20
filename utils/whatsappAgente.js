@@ -21,7 +21,7 @@ const manychat = require('./manychat');
 const PAUSA_H = 12;                // tras pasarle el chat al equipo
 const MENSAJES_DIA = 60;           // por contacto: más que eso huele a abuso o a un bucle
 const DUPLICADO_SEG = 20;          // mismo texto otra vez en este lapso = reintento de ManyChat
-const URL_LISTA = `${process.env.BASE_URL || 'https://backendfresh-production.up.railway.app'}/api/whatsapp/lista.pdf`;
+const URL_LISTA = 'https://www.freshmarket.mx/lista.pdf';   // redirige a /api/whatsapp/lista.pdf
 
 const limpiarTelefono = (t) => String(t || '').replace(/\D/g, '').slice(-10);
 const diaMX = (d = new Date()) => d.toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
