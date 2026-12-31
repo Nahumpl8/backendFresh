@@ -301,3 +301,11 @@ test('precio por confirmar: se vende, no suma al total y queda en la nota', () =
     assert.match(r.resumen, /1 Papaya — precio según su peso/);
     assert.match(r.documentos[r.documentos.length - 1].nota, /PRECIO POR CONFIRMAR \(pesar\): 1 Papaya/);
 });
+
+test('pausa de pedidos: vigente hasta la fecha de regreso', () => {
+    const cfg = { pausa: { hasta: '2027-01-04T17:00:00Z', mensaje: 'Descanso' } };
+    assert.deepStrictEqual(T.pausaVigente(cfg, new Date('2026-12-30T12:00:00Z')), { hasta: new Date('2027-01-04T17:00:00Z'), mensaje: 'Descanso' });
+    assert.strictEqual(T.pausaVigente(cfg, new Date('2027-01-04T17:00:00Z')), null);
+    assert.strictEqual(T.pausaVigente({ pausa: { hasta: null, mensaje: '' } }), null);
+    assert.strictEqual(T.pausaVigente(null), null);
+});

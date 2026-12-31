@@ -1,14 +1,18 @@
 const router = require('express').Router();
 const AppConfig = require('../models/AppConfig');
+const { pausaVigente } = require('../utils/telegramPedidos');
 
 // GET config (fechas + regalos)
 router.get('/', async (req, res) => {
     try {
         const config = await AppConfig.findOne({ key: 'main' });
         if (!config) {
-            return res.json({ fechas: [], fechasApartado: [], regalos: [], despensasListasAt: null });
+            return res.json({ fechas: [], fechasApartado: [], regalos: [], despensasListasAt: null, pausa: null });
         }
-        res.json({ fechas: config.fechas, fechasApartado: config.fechasApartado || [], regalos: config.regalos, despensasListasAt: config.despensasListasAt || null });
+        res.json({
+            fechas: config.fechas, fechasApartado: config.fechasApartado || [], regalos: config.regalos,
+            despensasListasAt: config.despensasListasAt || null, pausa: pausaVigente(config),
+        });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -67,6 +71,24 @@ router.put('/despensas-listas', async (req, res) => {
             { upsert: true, new: true }
         );
         res.json({ despensasListasAt: config.despensasListasAt || null });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// PUT pausa de pedidos (vacaciones): { hasta, mensaje }. hasta: null la quita.
+router.put('/pausa', async (req, res) => {
+    const hasta = req.body.hasta ? new Date(req.body.hasta) : null;
+    const mensaje = String(req.body.mensaje || '').trim();
+    if (hasta && Number.isNaN(hasta.getTime())) return res.status(400).json({ error: 'La fecha de regreso no es válida.' });
+    if (hasta && !mensaje) return res.status(400).json({ error: 'Falta el aviso para los clientes.' });
+    try {
+        const config = await AppConfig.findOneAndUpdate(
+            { key: 'main' },
+            { key: 'main', pausa: { hasta, mensaje: hasta ? mensaje : '' } },
+            { upsert: true, new: true }
+        );
+        res.json({ pausa: pausaVigente(config) });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

@@ -139,7 +139,7 @@ const textoEnvio = (d, nombreFicha = '') => {
         : 'gratis';
 };
 
-function contextoCliente(cliente, fechas, ahora = new Date()) {
+function contextoCliente(cliente, fechas, ahora = new Date(), pausa = null) {
     const hoy = ahora.toLocaleString('es-MX', {
         timeZone: 'America/Mexico_City', weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
     });
@@ -147,6 +147,7 @@ function contextoCliente(cliente, fechas, ahora = new Date()) {
         `Ahora: ${hoy} (hora de Pachuca)`,
         `Fechas de entrega disponibles: ${fechas.length ? fechas.join(' / ') : 'NINGUNA por ahora'}`,
     ];
+    if (pausa) cuando.push(`PEDIDOS EN PAUSA: no se toman pedidos. Díselo al cliente con este aviso: «${pausa.mensaje}»`);
     if (!cliente) return ['CLIENTE', 'Sin ficha: es un número que no tenemos registrado (ver CLIENTE NUEVO).', '', ...cuando].join('\n');
 
     const d = [];
@@ -482,6 +483,8 @@ async function herramientaCotizar(conv, cliente, input) {
         T.preciosActuales(),
         AppConfig.findOne({ key: 'main' }).lean().then((c) => c || AppConfig.findOne({}).lean()),
     ]);
+    const pausa = T.pausaVigente(cfg);
+    if (pausa) throw new T.ErrorPedido(`Los pedidos están en pausa. ${pausa.mensaje}`);
     // Si la conversación empezó antes del cierre del viernes y sigue después, no se cotiza.
     if (T.pedidosCerrados(new Date(), cfg && cfg.despensasListasAt)) {
         throw new T.ErrorPedido('Ya cerramos los pedidos de esta semana. Las nuevas opciones salen el lunes después de las 11 am.');
@@ -646,13 +649,14 @@ async function conversacionActiva(chatId, cliente, canal = CANALES.telegram) {
         T.cargarSnapshot(),
         AppConfig.findOne({ key: 'main' }).lean().then((c) => c || AppConfig.findOne({}).lean()),
     ]);
-    const fechas = T.fechasDisponibles((cfg && cfg.fechas) || []);
+    const pausa = T.pausaVigente(cfg);
+    const fechas = pausa ? [] : T.fechasDisponibles((cfg && cfg.fechas) || []);
     return Conversacion.create({
         chatId: String(chatId),
         clienteId: cliente ? cliente._id : null,
         canal: canal.nombre,
         snapshot,
-        sistema: [canal.reglas, T.textoCatalogo(snapshot), contextoCliente(cliente, fechas)],
+        sistema: [canal.reglas, T.textoCatalogo(snapshot), contextoCliente(cliente, fechas, new Date(), pausa)],
     });
 }
 

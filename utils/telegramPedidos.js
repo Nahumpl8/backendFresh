@@ -134,6 +134,16 @@ function pedidosCerrados(ahora = new Date(), despensasListasAt = null) {
     return true;
 }
 
+/**
+ * La pausa de pedidos de app-config (vacaciones), o null si no hay o ya terminó.
+ * Mientras dura no se toman pedidos, aunque sea entre semana.
+ */
+function pausaVigente(cfg, ahora = new Date()) {
+    const p = cfg && cfg.pausa;
+    if (!p || !p.hasta || ahora.getTime() >= new Date(p.hasta).getTime()) return null;
+    return { hasta: new Date(p.hasta), mensaje: p.mensaje || '' };
+}
+
 /** Próximo cierre (viernes 19:00 MX) posterior a `desde`. */
 function proximoCierre(desde = new Date()) {
     const m = minutoSemanal(desde);
@@ -562,7 +572,7 @@ async function preciosActuales() {
 module.exports = {
     MAX_CAMBIOS, MINIMO_PERSONALIZADO, HORA_CORTE,
     ErrorPedido, normalizar, dinero, regalosPorDespensas, PUEBLOS, puebloDe, textoPueblo, ahoraMX, leerFecha, fechasDisponibles, calcEnvio,
-    pedidosCerrados, proximoCierre,
+    pedidosCerrados, pausaVigente, proximoCierre,
     construirSnapshot, textoCatalogo, cotizar, cargarSnapshot, preciosActuales,
     fotosPara, esPromo, MAX_FOTOS, buscarDespensa,
 };

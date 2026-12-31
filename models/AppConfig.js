@@ -15,7 +15,13 @@ const AppConfigSchema = new mongoose.Schema({
     }],
     // Cuándo el admin marcó las despensas de la semana como LISTAS (para ocultar el aviso
     // "en preparación" de la tienda antes de tiempo). null = no marcadas.
-    despensasListasAt: { type: Date, default: null }
+    despensasListasAt: { type: Date, default: null },
+    // Pausa de pedidos (vacaciones): hasta `hasta` la tienda y el bot de Telegram no
+    // toman pedidos y muestran `mensaje`. Se quita sola al llegar `hasta`.
+    pausa: {
+        hasta: { type: Date, default: null },
+        mensaje: { type: String, default: '' },
+    }
 }, { timestamps: true });
 
 module.exports = mongoose.model('AppConfig', AppConfigSchema);

@@ -19,16 +19,22 @@ const agente = require('./telegramAgente');
 const lista = require('./telegramLista');
 const registro = require('./telegramRegistro');
 const equipo = require('./telegramEquipo');
-const { pedidosCerrados } = require('./telegramPedidos');
+const { pedidosCerrados, pausaVigente } = require('./telegramPedidos');
 const AppConfig = require('../models/AppConfig');
 
-/** ¿Pedidos cerrados ahora? Respeta el interruptor «despensas listas» del panel. */
+/** La pausa de pedidos vigente (vacaciones), o null. */
+async function pausaActual() {
+    try { return pausaVigente(await AppConfig.findOne({ key: 'main' }, 'pausa').lean()); } catch (e) { return null; }
+}
+
+/** ¿Pedidos cerrados ahora? Respeta la pausa y el interruptor «despensas listas» del panel. */
 async function estaCerrado() {
     // Solo para probar el cierre fuera de horario; ignorado en producción.
     if (require('./entorno').esStaging() && String(process.env.TELEGRAM_FORZAR_CIERRE) === 'true') return true;
-    let listasAt = null;
-    try { listasAt = ((await AppConfig.findOne({ key: 'main' }, 'despensasListasAt').lean()) || {}).despensasListasAt; } catch (e) {}
-    return pedidosCerrados(new Date(), listasAt);
+    let cfg = null;
+    try { cfg = await AppConfig.findOne({ key: 'main' }, 'despensasListasAt pausa').lean(); } catch (e) {}
+    if (pausaVigente(cfg)) return true;
+    return pedidosCerrados(new Date(), cfg && cfg.despensasListasAt);
 }
 
 const Conversacion = require('../models/TelegramConversacion');
@@ -58,7 +64,11 @@ const MENSAJE_CERRADO =
  */
 async function responderCerrado(chat) {
     await TelegramChat.updateOne({ _id: chat._id }, { $set: { avisarApertura: new Date() } });
-    return responder(chat.chatId, MENSAJE_CERRADO, tg.tecladoMenu());
+    const pausa = await pausaActual();
+    const texto = pausa
+        ? `${E(pausa.mensaje)}\n\nMientras tanto puedes consultar tus sellos, tus puntos y tu último pedido en el menú.`
+        : MENSAJE_CERRADO;
+    return responder(chat.chatId, texto, tg.tecladoMenu());
 }
 
 const E = tg.escaparHTML;
@@ -591,7 +601,8 @@ async function conversarConAgente(chat, contenido) {
             tg.tecladoCompartirTelefono());
     }
     if (await estaCerrado()) {
-        const conv = await pedidoCasiListo(chat.chatId);
+        // En pausa (vacaciones) no se ofrece mandar un pedido casi listo.
+        const conv = (await pausaActual()) ? null : await pedidoCasiListo(chat.chatId);
         if (!conv) return responderCerrado(chat);
         if (conv.solicitudTardia && conv.solicitudTardia.estado === 'esperando') {
             return responder(chat.chatId, 'Ya le pregunté al equipo por tu pedido 🙌 Te aviso aquí en cuanto respondan.');
