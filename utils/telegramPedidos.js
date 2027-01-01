@@ -165,7 +165,7 @@ const calcEnvio = (costoEnvio, gratisJueves, fecha) =>
  * Pachuca (calle, blvd, av.) no cuenta.
  */
 const PUEBLOS = [
-    { clave: 'acayuca', nombre: 'Acayuca', dia: 'viernes', patron: /acayuca/, lugar: 'el kiosko', horario: 'de 12:00 a 1:00 pm' },
+    { clave: 'acayuca', nombre: 'Acayuca', dia: 'viernes', patron: /acayuca/, lugar: 'el kiosko', horario: 'de 12:00 a 1:00 pm aprox.' },
     { clave: 'zapotlan', nombre: 'Zapotlán', dia: 'viernes', patron: /zapotlan/, lugar: 'la presidencia', horario: 'de 1:00 a 1:30 pm aprox.' },
     { clave: 'tolcayuca', nombre: 'Tolcayuca', dia: 'viernes', patron: /tolcayuca/, lugar: 'la presidencia', horario: 'de 1:30 a 2:00 pm aprox.' },
     { clave: 'tizayuca', nombre: 'Tizayuca', dia: 'viernes', patron: /tizayuca/, lugar: 'la Parroquia del Divino Salvador (Centro)', mapa: 'https://maps.app.goo.gl/oY9D8sHsyYZQ4nGC7', horario: 'de 2:00 a 4:00 pm (los repartidores suelen llegar 2:30 y quedarse hasta 4:00–4:30)' },
