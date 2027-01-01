@@ -14,8 +14,10 @@
  *
  * `meta`: la Cloud API de Meta directo (utils/whatsappCloud.js).
  *   GET  /api/whatsapp/meta   verificación del webhook (hub.verify_token)
- *   POST /api/whatsapp/meta   mensajes y ecos; firmado con META_APP_SECRET.
+ *   POST /api/whatsapp/meta   mensajes, ecos, historial y contactos; firmado con META_APP_SECRET.
  *   Se contesta 200 de inmediato: Meta reintenta si tardamos.
+ *   GET  /api/whatsapp/meta/conectar   página para conectar un número (Embedded Signup)
+ *   POST /api/whatsapp/meta/conectado  { clave, code, wabaId, phoneNumberId }
  *
  * `panel`: con admin, para ver los chats y pausar o reanudar el agente.
  *   GET  /api/whatsapp-agente/chats
@@ -119,8 +121,10 @@ meta.post('/', (req, res) => {
     const cloud = require('../utils/whatsappCloud');
     if (!cloud.firmaValida(req.rawBody, req.get('x-hub-signature-256'))) return res.status(401).end();
     res.sendStatus(200);
-    const { mensajes, ecos } = cloud.leerWebhook(req.body);
+    const leido = cloud.leerWebhook(req.body);
+    const { mensajes, ecos } = leido;
     (async () => {
+        await cloud.guardarWebhook(leido);
         // Primero los ecos: si el equipo ya contestó, el agente no debe hablar encima.
         for (const e of ecos) await W.registrarEco(e).catch((err) => console.error('❌ eco WhatsApp:', err.message));
         for (const m of mensajes) {
@@ -128,6 +132,88 @@ meta.post('/', (req, res) => {
         }
     })().catch(() => {});
 });
+
+/**
+ * GET /api/whatsapp/meta/conectar — página para conectar un número en
+ * coexistencia con el registro de Meta (Embedded Signup): se escanea un QR
+ * desde la app WhatsApp Business del celular. Al terminar manda el código a
+ * /conectado, que suscribe la app y pide contactos e historial.
+ * Pide la palabra de WHATSAPP_VERIFY_TOKEN para que nadie más la use.
+ */
+meta.get('/conectar', (req, res) => {
+    const cloud = require('../utils/whatsappCloud');
+    const configId = process.env.META_CONFIG_ID || '';
+    res.type('html').send(paginaConectar({ appId: cloud.APP_ID(), configId, version: process.env.META_GRAPH_VERSION || 'v23.0' }));
+});
+
+meta.post('/conectado', async (req, res) => {
+    const token = process.env.WHATSAPP_VERIFY_TOKEN || '';
+    const b = req.body || {};
+    if (!token || !igualSeguro(b.clave, token)) return res.status(401).json({ error: 'Palabra incorrecta.' });
+    const ids = [b.code, b.wabaId, b.phoneNumberId].map((x) => String(x || ''));
+    if (!ids[0] || !/^\d+$/.test(ids[1]) || !/^\d+$/.test(ids[2])) return res.status(400).json({ error: 'Faltan datos del registro.' });
+    try {
+        const resumen = await require('../utils/whatsappCloud').terminarConexion({ code: ids[0], wabaId: ids[1], phoneNumberId: ids[2] });
+        res.json({ ok: true, wabaId: ids[1], phoneNumberId: ids[2], pasos: resumen });
+    } catch (e) {
+        console.error('❌ conectar WhatsApp Cloud:', e.message);
+        res.status(502).json({ error: e.message });
+    }
+});
+
+function paginaConectar({ appId, configId, version }) {
+    const j = (x) => JSON.stringify(x).replace(/</g, '\\u003c');
+    return `<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Conectar WhatsApp · Fresh Market</title>
+<style>
+  body{font:16px/1.5 system-ui,sans-serif;max-width:560px;margin:40px auto;padding:0 16px;color:#1d2a1f}
+  h1{font-size:22px} input,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #b9c7bb;width:100%;box-sizing:border-box}
+  button{background:#1f7a3a;color:#fff;border:0;margin-top:12px;cursor:pointer} button:disabled{opacity:.5}
+  pre{background:#f1f5f1;padding:12px;border-radius:8px;white-space:pre-wrap;font-size:13px}
+</style></head><body>
+<h1>Conectar un número de WhatsApp Business</h1>
+<p>Se abre la ventana de Meta. Elige la cuenta, escribe el número y escanea el código QR desde la app <b>WhatsApp Business</b> del celular de ese número. Comparte el historial cuando te lo pregunte.</p>
+<label>Palabra de verificación<input id="clave" type="password" autocomplete="off"></label>
+<button id="btn" disabled>Conectar número</button>
+<pre id="log">Cargando Meta…</pre>
+<script>
+  const APP_ID = ${j(appId)}, CONFIG_ID = ${j(configId)}, VERSION = ${j(version)};
+  const log = (t) => { document.getElementById('log').textContent += '\\n' + t; };
+  let sesion = null, codigo = null;
+  window.fbAsyncInit = () => {
+    FB.init({ appId: APP_ID, autoLogAppEvents: true, xfbml: false, version: VERSION });
+    document.getElementById('log').textContent = CONFIG_ID ? 'Listo.' : 'Falta META_CONFIG_ID en el servidor.';
+    document.getElementById('btn').disabled = !CONFIG_ID;
+  };
+  window.addEventListener('message', (ev) => {
+    if (!/(^|\\.)facebook\\.com$/.test(new URL(ev.origin).hostname)) return;
+    let d; try { d = JSON.parse(ev.data); } catch { return; }
+    if (d.type !== 'WA_EMBEDDED_SIGNUP') return;
+    log('Meta: ' + d.event);
+    if (/^FINISH/.test(d.event)) { sesion = d.data; terminar(); }
+    if (d.event === 'CANCEL' || d.event === 'ERROR') log(JSON.stringify(d.data));
+  });
+  document.getElementById('btn').onclick = () => {
+    if (!document.getElementById('clave').value) return log('Escribe la palabra de verificación.');
+    FB.login((r) => {
+      if (r.authResponse && r.authResponse.code) { codigo = r.authResponse.code; terminar(); }
+      else log('No se completó el registro.');
+    }, { config_id: CONFIG_ID, response_type: 'code', override_default_response_type: true,
+         extras: { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' } });
+  };
+  async function terminar() {
+    if (!sesion || !codigo) return;
+    log('Guardando la conexión…');
+    const r = await fetch('conectado', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clave: document.getElementById('clave').value, code: codigo, wabaId: sesion.waba_id, phoneNumberId: sesion.phone_number_id }) });
+    log(JSON.stringify(await r.json(), null, 2));
+    codigo = null;
+  }
+</script>
+<script async defer crossorigin="anonymous" src="https://connect.facebook.net/es_LA/sdk.js"></script>
+</body></html>`;
+}
 
 const panel = express.Router();
 

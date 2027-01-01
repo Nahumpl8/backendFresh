@@ -52,7 +52,7 @@ test('leerWebhook: mensajes de clientes con su nombre; estados ignorados', () =>
         ['111', '5217711234567', 'wamid.2', 'Ana', ''],
     ]);
     assert.deepStrictEqual(C.leerWebhook(envoltura('messages', { statuses: [{ id: 'w', status: 'read' }] })).mensajes, []);
-    assert.deepStrictEqual(C.leerWebhook({ object: 'page' }), { mensajes: [], ecos: [] });
+    assert.deepStrictEqual(C.leerWebhook({ object: 'page' }), { mensajes: [], ecos: [], historial: [], contactos: [] });
 });
 
 test('leerWebhook: lo que manda el equipo desde el celular llega como eco', () => {
@@ -100,4 +100,50 @@ test('atiende: el camino cloud tiene su propio interruptor y lista de prueba', (
 
 test('idCloud: un chat por número nuestro y cliente', () => {
     assert.strictEqual(W.idCloud('111', '5217711234567'), 'cloud:111:5217711234567');
+});
+
+test('leerWebhook: mensajes y ecos también van al historial', () => {
+    const r = C.leerWebhook(envoltura('messages', {
+        messages: [{ from: '5217711234567', id: 'wamid.1', timestamp: '1767300000', type: 'image', image: { caption: 'mi lista' } }],
+    }));
+    assert.deepStrictEqual(r.historial.map((h) => [h.waId, h.mensajeId, h.de, h.texto, h.origen]), [['5217711234567', 'wamid.1', 'cliente', 'mi lista', 'webhook']]);
+    assert.strictEqual(r.historial[0].at.getTime(), 1767300000 * 1000);
+    const e = C.leerWebhook(envoltura('smb_message_echoes', {
+        message_echoes: [{ from: '5217710000000', to: '5217711234567', id: 'wamid.e', type: 'text', text: { body: 'Hola, soy Shade' } }],
+    }));
+    assert.deepStrictEqual(e.historial.map((h) => [h.de, h.texto, h.origen]), [['negocio', 'Hola, soy Shade', 'eco']]);
+});
+
+test('leerWebhook: historial sincronizado, quién escribió cada mensaje', () => {
+    const r = C.leerWebhook(envoltura('history', {
+        history: [{
+            metadata: { phase: 0, chunk_order: 1, progress: 100 },
+            threads: [{ id: '5217711234567', messages: [
+                { from: '5217711234567', id: 'h1', timestamp: '1760000000', type: 'text', text: { body: '¿Tienen aguacate?' } },
+                { from: '5217710000000', id: 'h2', timestamp: '1760000100', type: 'text', text: { body: 'Sí, a $40 el kilo' } },
+                { from: '5217711234567', id: 'h3', timestamp: '1760000200', type: 'audio', audio: {} },
+            ] }],
+        }],
+    }));
+    assert.deepStrictEqual(r.historial.map((h) => [h.mensajeId, h.de, h.texto, h.origen]), [
+        ['h1', 'cliente', '¿Tienen aguacate?', 'historial'],
+        ['h2', 'negocio', 'Sí, a $40 el kilo', 'historial'],
+        ['h3', 'cliente', '[audio]', 'historial'],
+    ]);
+    assert.strictEqual(r.mensajes.length, 0);                       // el historial no se contesta
+    // Si no quiso compartir el historial llega con errores y sin hilos.
+    assert.deepStrictEqual(C.leerWebhook(envoltura('history', { history: [{ errors: [{ code: 2593109 }] }] })).historial, []);
+});
+
+test('leerWebhook: contactos de la app del celular', () => {
+    const r = C.leerWebhook(envoltura('smb_app_state_sync', {
+        state_sync: [
+            { type: 'contact', contact: { full_name: 'Ana Tizayuca', first_name: 'Ana', phone_number: '+52 1 771 123 4567' }, action: 'add', metadata: { timestamp: '1767300000' } },
+            { type: 'contact', contact: { phone_number: '5217719999999' }, action: 'remove', metadata: { timestamp: '1767300000' } },
+        ],
+    }));
+    assert.deepStrictEqual(r.contactos.map((c) => [c.telefono, c.nombre, c.accion]), [
+        ['5217711234567', 'Ana Tizayuca', 'add'],
+        ['5217719999999', '', 'remove'],
+    ]);
 });

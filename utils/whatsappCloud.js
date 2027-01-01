@@ -134,16 +134,27 @@ function textoDeMensaje(m) {
     }
 }
 
+const fechaMeta = (ts) => (ts ? new Date(Number(ts) * 1000) : new Date());
+
+/** Texto para guardar en el historial: el del mensaje o, si no es texto, su tipo entre corchetes. */
+const textoHistorial = (m) => textoDeMensaje(m) || (m.caption || (m[m.type] && m[m.type].caption) || `[${m.type || 'mensaje'}]`);
+
 /**
  * Saca de un webhook de Meta lo que le importa al agente:
- *   mensajes: de clientes al número ({ phoneNumberId, waId, id, nombre, texto, tipo })
- *   ecos:     lo que el equipo mandó desde la app del celular ({ phoneNumberId, waId })
- * Los estados de entrega y la sincronización de historial se ignoran aquí.
+ *   mensajes:  de clientes al número ({ phoneNumberId, waId, id, nombre, texto, tipo })
+ *   ecos:      lo que el equipo mandó desde la app del celular ({ phoneNumberId, waId })
+ *   historial: todo lo que se guarda en WhatsAppHistorial (mensajes, ecos y el
+ *              historial que Meta sincroniza al conectar el número)
+ *   contactos: los contactos de la app del celular (smb_app_state_sync)
+ * Los estados de entrega se ignoran.
  */
 function leerWebhook(cuerpo) {
     const mensajes = [];
     const ecos = [];
-    if (!cuerpo || cuerpo.object !== 'whatsapp_business_account') return { mensajes, ecos };
+    const historial = [];
+    const contactos = [];
+    const vacio = { mensajes, ecos, historial, contactos };
+    if (!cuerpo || cuerpo.object !== 'whatsapp_business_account') return vacio;
     for (const entrada of cuerpo.entry || []) {
         for (const cambio of entrada.changes || []) {
             const v = cambio.value || {};
@@ -157,13 +168,115 @@ function leerWebhook(cuerpo) {
                         phoneNumberId, waId: m.from, id: m.id, tipo: m.type,
                         nombre: nombres.get(m.from) || '', texto: textoDeMensaje(m) || '',
                     });
+                    if (m.id) historial.push({ phoneNumberId, waId: m.from, mensajeId: m.id, de: 'cliente', tipo: m.type, texto: textoHistorial(m), at: fechaMeta(m.timestamp), origen: 'webhook' });
                 }
             } else if (cambio.field === 'smb_message_echoes') {
-                for (const e of v.message_echoes || []) if (e.to) ecos.push({ phoneNumberId, waId: e.to });
+                for (const e of v.message_echoes || []) {
+                    if (!e.to) continue;
+                    ecos.push({ phoneNumberId, waId: e.to });
+                    if (e.id) historial.push({ phoneNumberId, waId: e.to, mensajeId: e.id, de: 'negocio', tipo: e.type, texto: textoHistorial(e), at: fechaMeta(e.timestamp), origen: 'eco' });
+                }
+            } else if (cambio.field === 'history') {
+                // Si el negocio no quiso compartir el historial, llega con errors y sin threads.
+                for (const lote of v.history || []) {
+                    for (const hilo of lote.threads || []) {
+                        for (const m of hilo.messages || []) {
+                            if (!hilo.id || !m.id) continue;
+                            historial.push({
+                                phoneNumberId, waId: hilo.id, mensajeId: m.id,
+                                de: m.from === hilo.id ? 'cliente' : 'negocio',
+                                tipo: m.type, texto: textoHistorial(m), at: fechaMeta(m.timestamp), origen: 'historial',
+                            });
+                        }
+                    }
+                }
+            } else if (cambio.field === 'smb_app_state_sync') {
+                for (const s of v.state_sync || []) {
+                    const c = s.contact || {};
+                    if (s.type !== 'contact' || !c.phone_number) continue;
+                    contactos.push({
+                        phoneNumberId, telefono: String(c.phone_number).replace(/\D/g, ''),
+                        nombre: s.action === 'remove' ? '' : (c.full_name || c.first_name || ''),
+                        accion: s.action === 'remove' ? 'remove' : 'add', at: fechaMeta(s.metadata && s.metadata.timestamp),
+                    });
+                }
             }
         }
     }
-    return { mensajes, ecos };
+    return vacio;
 }
 
-module.exports = { enviar, subirArchivo, firmaValida, leerWebhook, textoDeMensaje, puedeEnviar, bandeja };
+/** Guarda lo que trajo el webhook (historial y contactos). Nunca lanza. */
+async function guardarWebhook({ historial, contactos }) {
+    try {
+        if (historial.length) {
+            const H = require('../models/WhatsAppHistorial');
+            await H.bulkWrite(historial.map((h) => ({
+                updateOne: { filter: { mensajeId: h.mensajeId }, update: { $setOnInsert: h }, upsert: true },
+            })), { ordered: false });
+        }
+        if (contactos.length) {
+            const C = require('../models/WhatsAppContacto');
+            await C.bulkWrite(contactos.map((c) => ({
+                updateOne: {
+                    filter: { phoneNumberId: c.phoneNumberId, telefono: c.telefono },
+                    update: c.accion === 'remove'
+                        ? { $set: { nombre: '', actualizadoAt: c.at } }
+                        : { $set: { nombre: c.nombre, actualizadoAt: c.at } },
+                    upsert: true,
+                },
+            })), { ordered: false });
+        }
+        if (historial.length > 20 || contactos.length) {
+            console.log(`🗂️ WhatsApp Cloud: ${historial.length} mensajes y ${contactos.length} contactos guardados`);
+        }
+    } catch (e) {
+        // Dos webhooks con el mismo mensaje a la vez: el segundo choca con el índice único.
+        const duplicados = e.code === 11000 || ((e.writeErrors || []).length && e.writeErrors.every((w) => w.code === 11000));
+        if (!duplicados) console.error('❌ guardar historial WhatsApp:', e.message);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Conexión de un número en coexistencia (Embedded Signup)
+// ---------------------------------------------------------------------------
+
+const APP_ID = () => process.env.META_APP_ID || '3664059400434256';     // app "Fresh Market Bot"
+
+/** Cambia el código que devuelve el registro por un token del negocio. Lanza si falla. */
+async function canjearCodigo(code) {
+    const r = await axios.get(`${graph()}/oauth/access_token`, {
+        params: { client_id: APP_ID(), client_secret: process.env.META_APP_SECRET, code },
+        timeout: 20000, validateStatus: () => true,
+    });
+    if (r.status >= 300 || !r.data || !r.data.access_token) {
+        throw new Error(`canje del código: ${r.status} ${JSON.stringify(r.data).slice(0, 200)}`);
+    }
+    return r.data.access_token;
+}
+
+/** POST a la Graph API con un token dado. Devuelve { ok, datos }. */
+async function postGraph(ruta, cuerpo, token) {
+    const r = await axios.post(`${graph()}/${ruta}`, cuerpo, {
+        headers: { Authorization: `Bearer ${token}` }, timeout: 30000, validateStatus: () => true,
+    });
+    return { ok: r.status < 300, datos: r.data };
+}
+
+/**
+ * Después del registro: suscribe la app a la cuenta de WhatsApp (para recibir
+ * sus webhooks) y pide a Meta los contactos y el historial de la app del
+ * celular. Esto último solo se puede en las 24 h siguientes a conectar.
+ */
+async function terminarConexion({ code, wabaId, phoneNumberId }) {
+    const token = await canjearCodigo(code);
+    const pasos = {};
+    pasos.suscripcion = await postGraph(`${wabaId}/subscribed_apps`, {}, token);
+    pasos.contactos = await postGraph(`${phoneNumberId}/smb_app_data`, { messaging_product: 'whatsapp', sync_type: 'smb_app_state_sync' }, token);
+    pasos.historial = await postGraph(`${phoneNumberId}/smb_app_data`, { messaging_product: 'whatsapp', sync_type: 'history' }, token);
+    const resumen = Object.fromEntries(Object.entries(pasos).map(([k, v]) => [k, v.ok ? 'ok' : JSON.stringify(v.datos).slice(0, 300)]));
+    console.log(`🔗 WhatsApp Cloud conectado: número ${phoneNumberId}, cuenta ${wabaId}:`, JSON.stringify(resumen));
+    return resumen;
+}
+
+module.exports = { enviar, subirArchivo, firmaValida, leerWebhook, guardarWebhook, terminarConexion, textoDeMensaje, puedeEnviar, bandeja, APP_ID };
