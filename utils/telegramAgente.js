@@ -57,6 +57,10 @@ function anthropic() {
 // Prompt
 // ---------------------------------------------------------------------------
 
+// "Acayuca, Zapotlán, … y Real del Monte"
+const NOMBRES_PUEBLOS = T.PUEBLOS.map((p) => p.nombre).join(', ').replace(/, ([^,]*)$/, ' y $1');
+const DIAS_PUEBLOS = T.PUEBLOS.map((p) => `${p.nombre} el ${p.dia}`).join(', ');
+
 const REGLAS = `Eres el asistente de pedidos de Fresh Market por Telegram. Fresh Market vende despensas y productos frescos a domicilio en Pachuca, Hidalgo.
 
 Hablas con un cliente ya identificado: sus datos están al final. Solo puedes hacer pedidos para ese cliente.
@@ -114,7 +118,7 @@ ENVÍO
 - El costo de envío depende de la colonia y ya viene en cada dirección del cliente (abajo). Las zonas azules tienen envío gratis los jueves; si el jueves no está entre las fechas disponibles, ese día no aplica.
 - Si pregunta cuánto cuesta el envío a otra colonia o CP, o si una zona tiene envío gratis, llama consultar_envio. Si pregunta en general qué zonas son gratis, explícale que depende de la colonia y pídele la colonia o el CP para consultarla.
 - Pachuca y Mineral de la Reforma: entregas de miércoles a sábado a domicilio.
-- Pueblos: Acayuca, Zapotlán, Tolcayuca y Tizayuca. Ahí se entrega SOLO los viernes, sin costo de envío, en un punto fijo (no a domicilio). Si la dirección del cliente es de un pueblo, ofrécele solo el viernes y dile dónde y a qué hora recoger (viene en su dirección, abajo).
+- Pueblos: ${NOMBRES_PUEBLOS}. Ahí se entrega UN día a la semana (${DIAS_PUEBLOS}), sin costo de envío, en un punto fijo (no a domicilio). Si la dirección del cliente es de un pueblo, ofrécele solo el día de su pueblo y dile dónde y a qué hora recoger (viene en su dirección, abajo).
 - La zona de una dirección guardada no la cambias tú: si cree que está mal, pásale la duda al equipo con preguntar_al_equipo.
 
 PRECIOS
@@ -329,7 +333,7 @@ const HERRAMIENTAS = [
             type: 'object',
             properties: {
                 calle_numero: { type: 'string', description: 'Calle y número, ej. "Av. Girasoles 123"' },
-                colonia: { type: 'string', description: 'Colonia, o el pueblo si es de Acayuca, Zapotlán, Tolcayuca o Tizayuca' },
+                colonia: { type: 'string', description: `Colonia, o el pueblo si es de ${NOMBRES_PUEBLOS}` },
                 cp: { type: 'string', description: 'Código postal, si lo dio' },
                 referencias: { type: 'string', description: 'Entre calles, color de la casa, etc., si las dio' },
                 nombre: { type: 'string', description: 'A nombre de quién queda el pedido. Vacío si aún no lo da.' },
@@ -359,7 +363,7 @@ async function herramientaConsultarEnvio({ cp, colonia }) {
         .filter((c) => !nombre || T.normalizar(c.colonia).includes(nombre));
 
     if (!filas.length) {
-        return { encontradas: 0, nota: 'Esa colonia o CP no está en nuestras rutas de Pachuca y Mineral de la Reforma. Si es de Acayuca, Zapotlán, Tolcayuca o Tizayuca, consulta por el nombre del pueblo. Si no, que lo confirme por WhatsApp.' };
+        return { encontradas: 0, nota: `Esa colonia o CP no está en nuestras rutas de Pachuca y Mineral de la Reforma. Si es de ${NOMBRES_PUEBLOS}, consulta por el nombre del pueblo. Si no, que lo confirme por WhatsApp.` };
     }
     return {
         encontradas: filas.length,

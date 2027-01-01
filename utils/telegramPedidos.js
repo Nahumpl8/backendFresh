@@ -159,24 +159,26 @@ const calcEnvio = (costoEnvio, gratisJueves, fecha) =>
     (esJueves(fecha) && gratisJueves) ? 0 : (Number(costoEnvio) || 0);
 
 /**
- * Pueblos fuera de Pachuca: se entrega SOLO los viernes, sin costo, en un punto
- * fijo. Acayuca va antes que Zapotlán porque pertenece a ese municipio y las
- * direcciones suelen traer los dos nombres.
+ * Pueblos fuera de Pachuca: cada uno recibe UN día a la semana, sin costo, en un
+ * punto fijo. Acayuca va antes que Zapotlán porque pertenece a ese municipio y
+ * las direcciones suelen traer los dos nombres. "Real del Monte" como calle de
+ * Pachuca (calle, blvd, av.) no cuenta.
  */
 const PUEBLOS = [
-    { clave: 'acayuca', nombre: 'Acayuca', patron: /acayuca/, lugar: 'el kiosko', horario: 'de 12:00 a 1:00 pm' },
-    { clave: 'zapotlan', nombre: 'Zapotlán', patron: /zapotlan/, lugar: 'la presidencia', horario: 'de 12:30 a 1:30 pm' },
-    { clave: 'tolcayuca', nombre: 'Tolcayuca', patron: /tolcayuca/, lugar: 'la presidencia', horario: 'de 1:00 a 2:00 pm' },
-    { clave: 'tizayuca', nombre: 'Tizayuca', patron: /tizayuca/, lugar: 'la Parroquia del Divino Salvador (Centro)', mapa: 'https://maps.app.goo.gl/oY9D8sHsyYZQ4nGC7', horario: 'de 2:00 a 4:00 pm (los repartidores suelen llegar 2:30 y quedarse hasta 4:00–4:30)' },
+    { clave: 'acayuca', nombre: 'Acayuca', dia: 'viernes', patron: /acayuca/, lugar: 'el kiosko', horario: 'de 12:00 a 1:00 pm' },
+    { clave: 'zapotlan', nombre: 'Zapotlán', dia: 'viernes', patron: /zapotlan/, lugar: 'la presidencia', horario: 'de 1:00 a 1:30 pm aprox.' },
+    { clave: 'tolcayuca', nombre: 'Tolcayuca', dia: 'viernes', patron: /tolcayuca/, lugar: 'la presidencia', horario: 'de 1:30 a 2:00 pm aprox.' },
+    { clave: 'tizayuca', nombre: 'Tizayuca', dia: 'viernes', patron: /tizayuca/, lugar: 'la Parroquia del Divino Salvador (Centro)', mapa: 'https://maps.app.goo.gl/oY9D8sHsyYZQ4nGC7', horario: 'de 2:00 a 4:00 pm (los repartidores suelen llegar 2:30 y quedarse hasta 4:00–4:30)' },
+    { clave: 'tulancingo', nombre: 'Tulancingo', dia: 'jueves', patron: /tulancingo/, lugar: 'el Estacionamiento Doria (Calle Juan C. Doria Pte. 109, Centro)', mapa: 'https://maps.app.goo.gl/SP4AXksqhz2EcgJ57', horario: 'de 1:00 a 3:00 pm' },
+    { clave: 'realdelmonte', nombre: 'Real del Monte', dia: 'sábado', patron: /(?<!(calle|blvd|boulevard|av|avenida|privada|cerrada)\.? )(real|mineral) del monte/, lugar: 'el centro', horario: 'de 3:00 a 5:00 pm' },
 ];
-const DIA_PUEBLOS = 'viernes';
 
 /** ¿La dirección (o el nombre de la ficha, que a veces lleva " - Tizayuca") es de un pueblo? */
 function puebloDe(...textos) {
     const t = normalizar(textos.filter(Boolean).join(' '));
     return PUEBLOS.find((p) => p.patron.test(t)) || null;
 }
-const textoPueblo = (p) => `${DIA_PUEBLOS} en ${p.lugar} de ${p.nombre}, ${p.horario}${p.mapa ? `. Ubicación: ${p.mapa}` : ''}`;
+const textoPueblo = (p) => `${p.dia} en ${p.lugar} de ${p.nombre}, ${p.horario}${p.mapa ? `. Ubicación: ${p.mapa}` : ''}`;
 
 // ---------------------------------------------------------------------------
 // Snapshot del catálogo
@@ -349,15 +351,15 @@ function cotizar(solicitud, ctx) {
             costoEnvio: d.costoEnvio, gratisJueves: d.gratisJueves, indice: i + 1 };
     }
 
-    // --- fecha --- (los pueblos solo reciben el viernes)
+    // --- fecha --- (cada pueblo recibe solo su día)
     const pueblo = puebloDe(dir.texto, dir.colonia, dir.indice === 0 ? cliente.nombre : '');
-    const validas = pueblo ? fechasValidas.filter((f) => normalizar(f).startsWith(DIA_PUEBLOS)) : fechasValidas;
+    const validas = pueblo ? fechasValidas.filter((f) => normalizar(f).startsWith(normalizar(pueblo.dia))) : fechasValidas;
     const fecha = validas.find((f) => normalizar(f) === normalizar(solicitud.fecha));
     if (!fecha) {
         if (pueblo) {
             throw new ErrorPedido(validas.length
                 ? `Para ${pueblo.nombre} solo entregamos el ${textoPueblo(pueblo)}. La fecha debe ser: ${validas.join(' / ')}.`
-                : `Para ${pueblo.nombre} solo entregamos los viernes y por ahora no hay viernes disponible.`);
+                : `Para ${pueblo.nombre} solo entregamos el ${pueblo.dia} y por ahora no hay ${pueblo.dia} disponible.`);
         }
         throw new ErrorPedido(validas.length
             ? `La fecha debe ser una de: ${validas.join(' / ')}.`

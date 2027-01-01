@@ -267,6 +267,28 @@ test('pueblos: Acayuca gana a Zapotlán', () => {
     assert.equal(T.puebloDe('Acayuca, Zapotlán de Juárez').clave, 'acayuca');
     assert.equal(T.puebloDe('Centro, Pachuca'), null);
 });
+test('pueblos: Tulancingo solo jueves y Real del Monte solo sábado', () => {
+    const tulan = { ...cliente, nombre: 'Luis', direccion: 'Centro, Tulancingo', costoEnvio: 60, gratisJueves: false };
+    const c2 = { ...ctx, cliente: tulan };
+    assert.throws(() => T.cotizar({ despensas: [{ nombre: 'familiar' }], fecha: 'viernes, 16 Octubre 2026' }, c2),
+        /solo entregamos el jueves/);
+    const r = T.cotizar({ despensas: [{ nombre: 'familiar' }], fecha: 'jueves, 15 Octubre 2026' }, c2);
+    assert.equal(r.envio, 0);
+    assert.match(r.documentos[0].nota, /Doria/);
+
+    const rdm = { ...cliente, nombre: 'Eva', direccion: 'Centro, Mineral del Monte', costoEnvio: 60, gratisJueves: false };
+    const c3 = { ...ctx, cliente: rdm, fechasValidas: [...fechasValidas, 'sábado, 17 Octubre 2026'] };
+    assert.throws(() => T.cotizar({ despensas: [{ nombre: 'familiar' }], fecha: 'viernes, 16 Octubre 2026' }, c3),
+        /solo entregamos el sábado/);
+    assert.equal(T.cotizar({ despensas: [{ nombre: 'familiar' }], fecha: 'sábado, 17 Octubre 2026' }, c3).envio, 0);
+    assert.throws(() => T.cotizar({ despensas: [{ nombre: 'familiar' }], fecha: 'sábado, 17 Octubre 2026' }, c2),
+        /no hay jueves|solo entregamos el jueves/);
+});
+test('pueblos: "Real del Monte" como calle de Pachuca no cuenta', () => {
+    assert.equal(T.puebloDe('Calle Real del Monte 5, Pachuca'), null);
+    assert.equal(T.puebloDe('Blvd. Real del Monte 200'), null);
+    assert.equal(T.puebloDe('Centro, Real del Monte').clave, 'realdelmonte');
+});
 
 // --- Regalos por despensas ---
 const REGALOS = [

@@ -164,13 +164,13 @@ async function manejarMensaje(chat, msg, deps) {
         if (!texto) return pedirCp(chat, responder);
         const pueblo = puebloDe(texto);
         if (pueblo) {
-            // Pueblo: entrega en punto fijo los viernes; no hace falta ubicación.
+            // Pueblo: entrega en punto fijo el día de ese pueblo; no hace falta ubicación.
             await guardar(chat, {
                 ...r, paso: 'calle', at: new Date(), pueblo: pueblo.clave,
                 colonia: pueblo.nombre, cp: '', municipio: pueblo.nombre, costoEnvio: 0, gratisJueves: false,
             });
             return responder(chat.chatId,
-                `📍 <b>${E(pueblo.nombre)}</b>: entregamos los <b>${E(textoPueblo(pueblo))}</b>, sin costo de envío 🚚\n\n` +
+                `📍 <b>${E(pueblo.nombre)}</b>: entregamos el <b>${E(textoPueblo(pueblo))}</b>, sin costo de envío 🚚\n\n` +
                 'Para tu ficha, escríbeme tu <b>calle y número</b> (o tu localidad).');
         }
         return ofrecerColonias(chat, texto, responder);
