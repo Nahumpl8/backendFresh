@@ -12,6 +12,11 @@
  *   GET /api/whatsapp/foto/<url en base64url>.jpg: fotos del catálogo en JPEG.
  *   GET /api/whatsapp/lista.pdf: la lista de precios, para mandarla como enlace.
  *
+ * `meta`: la Cloud API de Meta directo (utils/whatsappCloud.js).
+ *   GET  /api/whatsapp/meta   verificación del webhook (hub.verify_token)
+ *   POST /api/whatsapp/meta   mensajes y ecos; firmado con META_APP_SECRET.
+ *   Se contesta 200 de inmediato: Meta reintenta si tardamos.
+ *
  * `panel`: con admin, para ver los chats y pausar o reanudar el agente.
  *   GET  /api/whatsapp-agente/chats
  *   POST /api/whatsapp-agente/pausar    { subscriberId, horas? }
@@ -100,6 +105,30 @@ webhook.get('/foto/:clave.jpg', async (req, res) => {
     }
 });
 
+const meta = express.Router();
+
+meta.get('/', (req, res) => {
+    const token = process.env.WHATSAPP_VERIFY_TOKEN || '';
+    if (token && req.query['hub.mode'] === 'subscribe' && igualSeguro(req.query['hub.verify_token'], token)) {
+        return res.type('text/plain').send(String(req.query['hub.challenge'] || ''));
+    }
+    res.status(403).end();
+});
+
+meta.post('/', (req, res) => {
+    const cloud = require('../utils/whatsappCloud');
+    if (!cloud.firmaValida(req.rawBody, req.get('x-hub-signature-256'))) return res.status(401).end();
+    res.sendStatus(200);
+    const { mensajes, ecos } = cloud.leerWebhook(req.body);
+    (async () => {
+        // Primero los ecos: si el equipo ya contestó, el agente no debe hablar encima.
+        for (const e of ecos) await W.registrarEco(e).catch((err) => console.error('❌ eco WhatsApp:', err.message));
+        for (const m of mensajes) {
+            await W.atender({ canal: 'cloud', phoneNumberId: m.phoneNumberId, waId: m.waId, mensajeId: m.id, texto: m.texto });
+        }
+    })().catch(() => {});
+});
+
 const panel = express.Router();
 
 const quien = (req) => (req.admin && (req.admin.usuario || req.admin.nombre)) || 'panel';
@@ -114,6 +143,7 @@ panel.get('/chats', async (req, res) => {
             soloPrueba: Boolean(String(process.env.WHATSAPP_AGENTE_SOLO || '').trim()),
             chats: chats.map((c) => ({
                 subscriberId: c.subscriberId,
+                canal: c.canal || 'manychat',
                 telefono: c.telefono,
                 cliente: c.clienteId ? String(c.clienteId.nombre || '').split('-')[0].trim() : '',
                 ultimoMensajeAt: c.ultimoMensajeAt,
@@ -144,4 +174,4 @@ panel.post('/reanudar', async (req, res) => {
     res.json({ ok: true });
 });
 
-module.exports = { webhook, panel };
+module.exports = { webhook, meta, panel };

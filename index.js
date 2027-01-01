@@ -28,6 +28,9 @@ if (TELEGRAM_ON) {
 // Agente de WhatsApp: el webhook que llama ManyChat se autentica con su propia
 // clave (routes/whatsapp.js) y, como el de Telegram, va antes del parser de 25 MB.
 const whatsappRoute = require('./routes/whatsapp');
+// La Cloud API de Meta firma el cuerpo crudo; la sincronización de historial
+// manda lotes grandes, de ahí el límite mayor.
+app.use('/api/whatsapp/meta', express.json({ limit: '5mb', verify: (req, _res, buf) => { req.rawBody = buf; } }), whatsappRoute.meta);
 app.use('/api/whatsapp', express.json({ limit: '16kb' }), whatsappRoute.webhook);
 
 app.use(express.json({ limit: '25mb' })); // 25mb: las capturas en base64 (IA) superan el default de 100kb
