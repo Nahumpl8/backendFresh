@@ -18,6 +18,7 @@
  *   Se contesta 200 de inmediato: Meta reintenta si tardamos.
  *   GET  /api/whatsapp/meta/conectar   página para conectar un número (Embedded Signup)
  *   POST /api/whatsapp/meta/conectado  { clave, code, wabaId, phoneNumberId }
+ *   POST /api/whatsapp/meta/historial  { clave, phoneNumberId }
  *
  * `panel`: con admin, para ver los chats y pausar o reanudar el agente.
  *   GET  /api/whatsapp-agente/chats
@@ -123,6 +124,9 @@ meta.post('/', (req, res) => {
     res.sendStatus(200);
     const leido = cloud.leerWebhook(req.body);
     const { mensajes, ecos } = leido;
+    // Sin números: solo para saber que Meta sí entrega (la app sigue sin publicar).
+    const n = { mensajes: mensajes.length, ecos: ecos.length, historial: leido.historial.length, contactos: leido.contactos.length };
+    if (n.mensajes || n.ecos || n.historial || n.contactos) console.log('📨 WhatsApp Cloud webhook:', JSON.stringify(n));
     (async () => {
         await cloud.guardarWebhook(leido);
         // Primero los ecos: si el equipo ya contestó, el agente no debe hablar encima.
@@ -137,7 +141,7 @@ meta.post('/', (req, res) => {
  * GET /api/whatsapp/meta/conectar — página para conectar un número en
  * coexistencia con el registro de Meta (Embedded Signup): se escanea un QR
  * desde la app WhatsApp Business del celular. Al terminar manda el código a
- * /conectado, que suscribe la app y pide contactos e historial.
+ * /conectado, que suscribe la app; el historial se pide aparte (/historial).
  * Pide la palabra de WHATSAPP_VERIFY_TOKEN para que nadie más la use.
  */
 meta.get('/conectar', (req, res) => {
@@ -161,6 +165,21 @@ meta.post('/conectado', async (req, res) => {
     }
 });
 
+/** POST /api/whatsapp/meta/historial { clave, phoneNumberId } — pide contactos e historial (24 h tras conectar). */
+meta.post('/historial', async (req, res) => {
+    const token = process.env.WHATSAPP_VERIFY_TOKEN || '';
+    const b = req.body || {};
+    if (!token || !igualSeguro(b.clave, token)) return res.status(401).json({ error: 'Palabra incorrecta.' });
+    const id = String(b.phoneNumberId || '');
+    if (!/^\d+$/.test(id)) return res.status(400).json({ error: 'Falta el número.' });
+    try {
+        res.json({ ok: true, pasos: await require('../utils/whatsappCloud').pedirHistorial(id) });
+    } catch (e) {
+        console.error('❌ historial WhatsApp Cloud:', e.message);
+        res.status(502).json({ error: e.message });
+    }
+});
+
 function paginaConectar({ appId, configId, version }) {
     const j = (x) => JSON.stringify(x).replace(/</g, '\\u003c');
     return `<!doctype html>
@@ -176,6 +195,9 @@ function paginaConectar({ appId, configId, version }) {
 <p>Se abre la ventana de Meta. Elige la cuenta, escribe el número y escanea el código QR desde la app <b>WhatsApp Business</b> del celular de ese número. Comparte el historial cuando te lo pregunte.</p>
 <label>Palabra de verificación<input id="clave" type="password" autocomplete="off"></label>
 <button id="btn" disabled>Conectar número</button>
+<p>Después de conectar, y solo cuando ya se vio que llegan los mensajes (hay 24 horas):</p>
+<label>Identificador del número<input id="numero" inputmode="numeric" autocomplete="off"></label>
+<button id="btnHistorial">Pedir historial y contactos</button>
 <pre id="log">Cargando Meta…</pre>
 <script>
   const APP_ID = ${j(appId)}, CONFIG_ID = ${j(configId)}, VERSION = ${j(version)};
@@ -202,12 +224,18 @@ function paginaConectar({ appId, configId, version }) {
     }, { config_id: CONFIG_ID, response_type: 'code', override_default_response_type: true,
          extras: { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' } });
   };
+  document.getElementById('btnHistorial').onclick = async () => {
+    const r = await fetch('historial', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clave: document.getElementById('clave').value, phoneNumberId: document.getElementById('numero').value.trim() }) });
+    log(JSON.stringify(await r.json(), null, 2));
+  };
   async function terminar() {
     if (!sesion || !codigo) return;
     log('Guardando la conexión…');
     const r = await fetch('conectado', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ clave: document.getElementById('clave').value, code: codigo, wabaId: sesion.waba_id, phoneNumberId: sesion.phone_number_id }) });
     log(JSON.stringify(await r.json(), null, 2));
+    if (r.ok) document.getElementById('numero').value = sesion.phone_number_id;
     codigo = null;
   }
 </script>

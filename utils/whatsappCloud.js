@@ -264,19 +264,43 @@ async function postGraph(ruta, cuerpo, token) {
 }
 
 /**
- * Después del registro: suscribe la app a la cuenta de WhatsApp (para recibir
- * sus webhooks) y pide a Meta los contactos y el historial de la app del
- * celular. Esto último solo se puede en las 24 h siguientes a conectar.
+ * Después del registro: suscribe la app a la cuenta de WhatsApp para recibir
+ * sus webhooks. El historial NO se pide aquí: con la app sin publicar puede que
+ * Meta no entregue los webhooks de un número real, y el historial solo se
+ * manda una vez. Se pide aparte con pedirHistorial(), cuando ya se vio que
+ * llegan los mensajes (hay 24 h desde la conexión).
  */
 async function terminarConexion({ code, wabaId, phoneNumberId }) {
     const token = await canjearCodigo(code);
-    const pasos = {};
-    pasos.suscripcion = await postGraph(`${wabaId}/subscribed_apps`, {}, token);
-    pasos.contactos = await postGraph(`${phoneNumberId}/smb_app_data`, { messaging_product: 'whatsapp', sync_type: 'smb_app_state_sync' }, token);
-    pasos.historial = await postGraph(`${phoneNumberId}/smb_app_data`, { messaging_product: 'whatsapp', sync_type: 'history' }, token);
-    const resumen = Object.fromEntries(Object.entries(pasos).map(([k, v]) => [k, v.ok ? 'ok' : JSON.stringify(v.datos).slice(0, 300)]));
+    const suscripcion = await postGraph(`${wabaId}/subscribed_apps`, {}, token);
+    const resumen = { suscripcion: suscripcion.ok ? 'ok' : JSON.stringify(suscripcion.datos).slice(0, 300) };
     console.log(`🔗 WhatsApp Cloud conectado: número ${phoneNumberId}, cuenta ${wabaId}:`, JSON.stringify(resumen));
+    try {
+        await require('../models/Config').findOneAndUpdate(
+            { key: 'whatsapp_cloud_conexion' },
+            { value: JSON.stringify({ wabaId, phoneNumberId, conectadoAt: new Date() }), updatedAt: new Date() },
+            { upsert: true },
+        );
+    } catch (e) {
+        console.error('❌ guardar conexión WhatsApp Cloud:', e.message);
+    }
     return resumen;
 }
 
-module.exports = { enviar, subirArchivo, firmaValida, leerWebhook, guardarWebhook, terminarConexion, textoDeMensaje, puedeEnviar, bandeja, APP_ID };
+/**
+ * Pide a Meta los contactos y el historial de la app del celular (solo en las
+ * 24 h siguientes a conectar). Usa WHATSAPP_CLOUD_TOKEN, que debe tener acceso
+ * a la cuenta de ese número.
+ */
+async function pedirHistorial(phoneNumberId) {
+    const token = process.env.WHATSAPP_CLOUD_TOKEN;
+    if (!token) throw new Error('Falta WHATSAPP_CLOUD_TOKEN.');
+    const pasos = {};
+    pasos.contactos = await postGraph(`${phoneNumberId}/smb_app_data`, { messaging_product: 'whatsapp', sync_type: 'smb_app_state_sync' }, token);
+    pasos.historial = await postGraph(`${phoneNumberId}/smb_app_data`, { messaging_product: 'whatsapp', sync_type: 'history' }, token);
+    const resumen = Object.fromEntries(Object.entries(pasos).map(([k, v]) => [k, v.ok ? 'ok' : JSON.stringify(v.datos).slice(0, 300)]));
+    console.log(`🗂️ WhatsApp Cloud: historial pedido para ${phoneNumberId}:`, JSON.stringify(resumen));
+    return resumen;
+}
+
+module.exports = { enviar, subirArchivo, firmaValida, leerWebhook, guardarWebhook, terminarConexion, pedirHistorial, textoDeMensaje, puedeEnviar, bandeja, APP_ID };
